@@ -1,0 +1,22 @@
+{
+  "name": "reclamations-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "API de gestion des réclamations qualité Couture-Coupe",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/validation.test.js",
+    "test:integration": "node --test test/api.integration.test.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "pg": "^8.16.3"
+  }
+}

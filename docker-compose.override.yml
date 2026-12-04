@@ -1,0 +1,4 @@
+services:
+  reclamations:
+    ports: !override
+      - "8083:80"

@@ -1,0 +1,40 @@
+Réclamations Qualité Couture -> Coupe
+=====================================
+
+Pré-requis : Docker Desktop (Windows/Mac) ou Docker Engine + Compose (Linux).
+
+Premier démarrage
+-----------------
+1. Copier .env.example vers .env.
+2. Renseigner toutes les valeurs de mot de passe avec des secrets uniques
+   (au moins 12 caractères). Ne jamais partager ni publier le fichier .env.
+3. Windows : lancer lancer.bat. Linux/Mac : lancer ./lancer.sh.
+4. Ouvrir http://localhost:8080.
+
+Comptes initiaux
+----------------
+M001  : Manager Usine
+QC001 : Qualité Ligne Couture
+QP001 : Qualité Coupe
+
+Chaque compte utilise le mot de passe correspondant configuré dans .env.
+Les mots de passe sont stockés sous forme hachée. Changer les valeurs dans .env
+après le premier démarrage ne remplace pas les mots de passe déjà enregistrés.
+Le guide d’utilisation est téléchargeable depuis l’écran de connexion.
+
+Données et sécurité
+-------------------
+Les réclamations, occurrences, actions, audits et sessions sont stockés dans
+PostgreSQL, dans le volume Docker reclamations-data. Les rôles et les
+autorisations sont vérifiés par l'API.
+
+Pour arrêter : docker compose down
+Pour effacer aussi la base (action irréversible) : docker compose down -v
+Changer le port : modifier "8080:80" dans docker-compose.yml.
+
+Avant une exposition hors réseau local, placer l'application derrière HTTPS et
+définir COOKIE_SECURE=true dans .env. Le fichier .env et les sauvegardes de base
+contiennent des données sensibles et ne doivent pas être publiés.
+
+Les anciennes données stockées uniquement dans le navigateur ne sont pas
+importées automatiquement dans PostgreSQL.

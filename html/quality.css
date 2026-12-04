@@ -1,0 +1,143 @@
+:root{--bg:#f4f7f6;--card:#fff;--tx:#142822;--mu:#51665e;--bd:#dbe5e0;--ac:#11714e;--ok:#11714e;--er:#aa343b;--wa:#8a580d;--c1:#11714e;--c2:#aa343b;--c3:#9b6512;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+h1,h2,h3,p{margin-top:0}h1{font-size:clamp(25px,4vw,38px);line-height:1.14;letter-spacing:-.035em;margin-bottom:8px}h2{font-size:19px;letter-spacing:-.015em;margin-bottom:16px}h3{font-size:16px;margin-bottom:10px}
+.workspace{display:grid;grid-template-columns:238px minmax(0,1fr);min-height:100vh}
+.sidebar{background:#102e25;color:#fff;display:flex;flex-direction:column;padding:26px 16px;gap:30px;position:sticky;top:0;height:100vh}
+.brand-lockup{display:grid;gap:12px;padding:0 10px;color:#e1f0e9;font-size:13px;font-weight:600}
+.sage-logo-small{width:108px;display:block}.brand-separator{display:none}
+nav{display:grid;gap:6px}nav button{color:#e1f0e9;background:transparent;border-color:transparent;text-align:left;white-space:nowrap}
+nav button:hover,nav button.on{background:#245244;color:#fff;border-color:#427765}
+.profile{margin-top:auto;border-top:1px solid #427765;padding:16px 8px 0;display:grid;gap:4px}
+.profile small{color:#c4ddd3}.profile button{margin-top:8px;color:white;background:transparent;border-color:#66887b}
+.workspace main{width:100%;max-width:1450px;margin:0 auto;padding:32px clamp(16px,4vw,56px)}
+.page-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:24px}.page-heading p{margin:0}
+.card{min-width:0;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:clamp(15px,2.5vw,24px);margin-bottom:16px;box-shadow:0 3px 12px #15392b08}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:14px}.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard-metrics .card{border-top:3px solid #479b79}
+.k{font-size:clamp(23px,4vw,35px);font-weight:750;line-height:1.2;margin-top:8px;font-variant-numeric:tabular-nums}
+.mu{color:var(--mu);font-size:.9em}
+button,select,input,textarea{font:inherit;color:var(--tx);background:#fff;border:1px solid #c4d4cc;border-radius:9px;padding:9px 12px;min-height:44px;max-width:100%}
+button{cursor:pointer;font-weight:650}button:hover{background:#e9f3ee}button:disabled{opacity:.6;cursor:wait}
+button.p,button.ok{background:var(--ac);border-color:var(--ac);color:#fff}button.p:hover,button.ok:hover{background:#095c3e}
+:focus-visible{outline:3px solid #428e72;outline-offset:3px}
+label{display:block;font-size:13px;font-weight:650;color:var(--mu);min-width:0}label>input,label>select,label>textarea{display:block;width:100%;margin-top:5px}textarea{resize:vertical}
+.sc{overflow-x:auto;overscroll-behavior-inline:contain}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--bd);vertical-align:top;overflow-wrap:anywhere}
+th{background:#edf4f0;color:#3d564d;font-size:12px}td{font-size:14px}tbody tr:hover{background:#f7faf8}td button{margin-top:3px}
+.b{display:inline-block;padding:4px 9px;border-radius:18px;background:#e9f1fb;color:#234b74;font-size:12px;font-weight:650}.b1,.closed{background:#e6f5eb;color:#15603c}.b2{background:#fff0ce;color:#734707}.b3{background:#fce9eb;color:#962834}
+.dash-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:12px 0}.dash-bar-track{grid-row:2;grid-column:1/-1;background:#e9f0ec;border-radius:8px}.bar{height:8px;border-radius:8px;background:var(--ac)}
+.chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.empty{padding:20px 12px;background:#f3f7f5;border-radius:10px;color:var(--mu);margin:0}
+.toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.toolbar label{flex:1 1 150px}.toolbar .search{flex:2 1 220px}
+.form-section+.form-section{margin-top:22px;padding-top:20px;border-top:1px solid var(--bd)}.form-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
+.ph{position:relative;display:inline-block;max-width:100%;vertical-align:top}.ph.editable{cursor:crosshair}.ph img{display:block;max-width:100%;max-height:420px;border-radius:10px}.mk{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;display:grid;place-items:center;border-radius:50%;background:var(--er);color:white;border:2px solid white;font-size:12px;pointer-events:none}
+#ph:not(:empty){margin:12px 0}.subform{background:#f2f7f4;border:1px solid var(--bd);border-radius:12px;margin-top:16px;padding:14px}.subform button{margin-top:12px}
+.feedback{position:fixed;z-index:10;bottom:18px;right:18px;max-width:min(440px,calc(100% - 36px));padding:12px 16px;background:#11382a;color:white;border-radius:10px;box-shadow:0 8px 24px #102e2550}.feedback.error{background:#922c36}.feedback:empty{display:none}
+.login-shell{display:grid;grid-template-columns:1fr 1fr;max-width:980px;margin:clamp(16px,10vh,100px) auto;background:#fff;border:1px solid var(--bd);border-radius:22px;overflow:hidden;box-shadow:0 18px 65px #122e2520}
+.brand-panel,.login-panel{padding:clamp(24px,5vw,62px)}.brand-panel{background:radial-gradient(ellipse at 100% 95%,#276d56,transparent 75%),#102e25;color:#fff}.brand-panel p{color:#d5ebe1}.sage-logo{display:block;width:142px;margin-bottom:36px}
+.login-panel label{margin-top:14px}.login-panel .p{width:100%;margin:18px 0 12px}.guide-download{color:var(--ac);font-weight:650}.password-row{display:flex;gap:8px;align-items:end}.password-row label{flex:1}.password-row button{flex:none}
+.audit-edit{display:grid;gap:6px}.audit-edit select,.audit-edit input{width:100%}.print-value{display:none}
+@media(max-width:1040px){.chart-grid{grid-template-columns:1fr}.workspace{grid-template-columns:190px minmax(0,1fr)}.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.workspace{display:block}.sidebar{position:static;height:auto;display:grid;grid-template-columns:1fr auto;gap:12px;padding:12px}.brand-lockup{align-self:center;padding:0;gap:5px}.profile{grid-column:2;grid-row:1;margin:0;border:0;padding:0;text-align:right;font-size:12px}.profile button{margin:2px 0 0}.sidebar nav{grid-column:1/-1;display:flex;overflow:auto}.workspace main{padding-top:22px}.login-shell{margin:16px;grid-template-columns:1fr}.sage-logo{margin-bottom:14px}.brand-panel h1{font-size:25px}.brand-panel p{margin-bottom:0}.sc table:not(.reclamation-list){min-width:540px}.reclamation-list,.reclamation-list tbody{display:block}.reclamation-list .table-head{display:none}.reclamation-list tr:not(.table-head){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px 0;border-bottom:1px solid var(--bd)}.reclamation-list td{padding:0;border:0}.reclamation-list td::before{content:attr(data-label);display:block;font-size:12px;color:var(--mu)}.reclamation-list td:last-child{grid-column:1/-1}.reclamation-list td button{width:100%}input,select,textarea{font-size:16px}}
+.dashboard-metrics,.chart-grid{margin-bottom:16px}
+.dashboard-metrics .card,.chart-grid .card{margin-bottom:0}
+@media(max-width:520px){.sidebar nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}.sidebar nav button{white-space:normal}}
+@media print{.workspace{display:block}.workspace main{max-width:none;padding:0}.sidebar,button,.np,.feedback,.audit-edit{display:none!important}.print-value{display:block}.card{border:0;box-shadow:none;padding:0}.sc{overflow:visible}.sc table:not(.reclamation-list){min-width:0}tr{break-inside:avoid}body{background:white}}
+
+/* Login artwork is displayed through a crop containing only the seat. */
+.login-shell{width:min(91.4%,1600px);max-width:none;margin:0;grid-template-columns:1.045fr 1fr;border:2px solid #ffffffc9;border-radius:28px;box-shadow:0 26px 50px #15353537}
+body:has(.login-shell){background:radial-gradient(ellipse at 50% 65%,#dee9ee,#f4f7fa 80%)}
+#app:has(.login-shell){display:grid;place-items:center;min-height:100svh;padding:24px 0}
+.login-shell svg{width:1.2em;height:1.2em;flex:none;vertical-align:middle}
+.brand-panel{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 80% 55%,#14443b,#062a24 66%);padding:clamp(30px,5.5vw,88px)}
+.brand-content{position:relative;z-index:1}
+.login-photo{position:absolute;inset:0 0 0 auto;height:100%;aspect-ratio:307/711;overflow:hidden;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 29%);clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 79%,40% 50%,40% 33%,0 31%)}
+.login-photo img{position:absolute;width:571.34%;max-width:none;left:-191.2%;top:-10.13%}
+.login-ribbon{position:absolute;inset:auto auto 0 0;width:43%;height:23%;background:linear-gradient(28deg,#09533d 23%,#12905b 65%);clip-path:polygon(0 0,100% 100%,0 100%);pointer-events:none}
+.login-ribbon::after{content:"";position:absolute;inset:0;background:#073d2d9c;clip-path:polygon(0 14%,67% 100%,0 100%)}
+.login-shell .sage-logo{width:clamp(145px,14vw,235px);margin:0 0 clamp(30px,3.5vw,58px)}
+.brand-panel h1{font-size:clamp(28px,3.35vw,53px);margin:0 0 12px;line-height:1.13;letter-spacing:-.035em;text-wrap:balance}
+.brand-panel h1::before{content:"";display:block;width:84px;height:4px;background:#1db772;border-radius:6px;margin-bottom:24px}
+.brand-panel p{color:#ddece9;font-size:clamp(16px,1.55vw,25px);line-height:1.45;margin:0}
+.login-features{display:flex;list-style:none;margin:clamp(24px,3.5vw,54px) 0 0;padding:0;gap:clamp(12px,2.7vw,38px);color:white}
+.login-features li{display:grid;justify-items:center;gap:7px;font-weight:700;font-size:clamp(14px,1.35vw,21px);position:relative}
+.login-features li+li::before{content:"";position:absolute;top:15%;bottom:12%;left:calc(-1 * clamp(6px,1.35vw,19px));border-inline-start:1px solid #c0e2d692}
+.login-features span,.login-heading>span{display:grid;place-items:center;border-radius:17px;width:clamp(47px,4.5vw,73px);aspect-ratio:1}
+.login-features span{color:#fff;background:linear-gradient(135deg,#11684e,#104235);border:1px solid #28906b50}
+.login-features svg,.login-heading svg{width:55%;height:55%}
+.login-panel{position:relative;overflow:hidden;background:linear-gradient(155deg,#fff,#f8fafb);padding:clamp(26px,4.6vw,75px)}
+.login-panel::before{content:"";position:absolute;inset:0 0 auto auto;width:25%;aspect-ratio:1.3;background:linear-gradient(40deg,#c8f1e2 58%,#0c6747 59%,#074735);clip-path:polygon(0 0,100% 0,100% 100%);pointer-events:none}
+.login-heading{position:relative;display:flex;gap:clamp(11px,1.45vw,25px);align-items:center;margin-bottom:clamp(22px,2.5vw,39px)}
+.login-heading>span{flex:none;color:#075637;background:#e3f6ef}
+.login-heading h2{font-size:clamp(28px,2.7vw,45px);line-height:1.1;color:#0a3023;margin:0 0 7px}
+.login-heading p{font-size:clamp(14px,1.35vw,21px);line-height:1.35;margin:0}
+.login-panel label{display:flex;align-items:center;gap:9px;font-size:clamp(15px,1.35vw,20px);color:#17231f;margin:0 0 6px}
+.login-panel label svg,.guide-download svg{color:#075637}
+.login-panel input:not([type=checkbox]){width:100%;height:clamp(48px,4vw,59px);padding:8px 16px;border-color:#aebcc3;background:#ffffffaa;font-size:clamp(16px,1.4vw,22px);border-radius:13px}
+.login-panel #mat{margin-bottom:clamp(14px,1.5vw,22px)}
+.login-password{position:relative}
+.login-panel .login-password input{padding-inline-end:56px}
+.login-password button{position:absolute;inset:2px 4px 2px auto;min-height:0;width:44px;padding:0;display:grid;place-items:center;border:0;background:transparent;color:#354749}
+.login-password button:hover{background:#e8f3ee}
+.login-password svg{width:23px;height:23px}
+.login-options{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;margin:14px 0 17px}
+.login-options label{font-size:clamp(14px,1.2vw,18px);font-weight:500;margin:0;min-height:36px;cursor:pointer}
+.login-options input{appearance:auto;width:19px;height:19px;min-height:0;margin:0;accent-color:#0b6846;cursor:pointer}
+.login-link,.guide-download{color:#075637;text-decoration:underline;text-underline-offset:3px;font-size:clamp(14px,1.2vw,18px);font-weight:650}
+.login-link{background:transparent;border:0;min-height:36px;padding:0}
+.login-link:hover{background:transparent;color:#0e764d}
+.login-panel .p{margin:0;width:100%;display:flex;align-items:center;justify-content:center;gap:12px;border-radius:13px;min-height:clamp(50px,4.5vw,66px);background:linear-gradient(150deg,#10794d,#074831);font-size:clamp(16px,1.55vw,24px);box-shadow:0 8px 20px #0b51352c}
+.login-panel .guide-download{display:flex;align-items:center;justify-content:center;gap:12px;margin:clamp(18px,2.4vw,34px) 0 0;padding-top:clamp(14px,1.8vw,28px);border-top:1px solid #c8d3d7;text-align:center}
+.login-error{color:#902832;background:#fcebee;border-radius:8px;padding:10px 12px;margin:0 0 12px}
+#login-help{width:min(440px,calc(100% - 32px));border:1px solid var(--bd);border-radius:18px;padding:24px;color:var(--tx);box-shadow:0 14px 42px #102e2555}
+#login-help::backdrop{background:#102e2590}
+#login-help .p{width:auto;min-height:44px;font-size:15px}
+@media(max-width:820px){
+ .login-shell{width:min(92%,540px);grid-template-columns:1fr}
+ .brand-panel,.login-panel{padding:clamp(21px,5.6vw,36px)}
+ .login-shell .sage-logo{width:132px;margin-bottom:18px}
+ .brand-panel h1::before{width:48px;margin-bottom:12px}
+ .brand-panel h1{font-size:clamp(25px,6.2vw,34px);text-wrap:initial}
+ .login-features{margin-top:18px}
+ .login-features span{width:39px;border-radius:11px}
+ .login-break{display:none}
+ .login-photo{opacity:.72}
+}
+
+/* Full-screen sign-in scene */
+body:has(.login-shell){background:#041f19}
+#app:has(.login-shell){position:relative;isolation:isolate;padding:clamp(24px,5vw,80px) 0;background:radial-gradient(ellipse at 102% 0%,#317d58,transparent 48%),radial-gradient(ellipse at 41% 113%,#15644c,transparent 47%),#041f19}
+.login-shell{isolation:auto;width:min(93%,1640px);grid-template-columns:minmax(0,.94fr) minmax(0,1fr);background:none;border:0;border-radius:0;box-shadow:none;overflow:visible}
+.login-shell .brand-panel{position:static;isolation:auto;overflow:visible;display:flex;align-items:center;background:none;padding:12px 26px 42px clamp(34px,14.5vw,258px)}
+.login-shell .brand-content{width:100%;z-index:0}
+.login-photo{inset:0 auto 0 0;width:min(31vw,540px);height:100%;aspect-ratio:auto;z-index:-1;clip-path:none;mask-image:linear-gradient(90deg,#000 63%,transparent 100%)}
+.login-photo img{width:auto;height:100%;left:0;top:0;clip-path:polygon(0 0,16.6% 0,16.6% 53%,28% 100%,0 100%)}
+.login-ribbon{z-index:-1;width:58%;height:17%;background:linear-gradient(165deg,transparent 28%,#25b87788 58%,#123a2d 83%);clip-path:ellipse(78% 83% at 24% 100%)}
+.login-ribbon::after{display:none}
+.brand-panel h1{font-size:clamp(34px,3.55vw,67px);text-wrap:initial}
+.brand-panel h1::before{background:linear-gradient(90deg,#1aa659,#82ef75)}
+.brand-panel h1 strong{display:block;color:#69e069;font-weight:800}
+.login-shell .sage-logo{width:clamp(150px,17vw,293px);margin-bottom:clamp(22px,2.7vw,46px)}
+.login-features{margin-top:clamp(22px,2vw,35px);justify-content:center;width:max-content;max-width:100%}
+.login-shell .login-panel{overflow:visible;border-radius:clamp(24px,3.35vw,60px);border:1px solid #ffffffdb;background:linear-gradient(128deg,#fff,#eef3f2);box-shadow:0 18px 44px #0008;padding:clamp(28px,3.9vw,70px) clamp(24px,5.15vw,92px)}
+.login-panel::before{z-index:1;inset:0 auto auto 35%;width:15%;height:9px;aspect-ratio:auto;clip-path:none;border-radius:8px;background:linear-gradient(90deg,#12994c,#adfa83)}
+.login-panel::after{content:"";position:absolute;inset:auto 0 0 auto;width:32%;height:16%;border-radius:0 0 clamp(24px,3.35vw,60px) 0;clip-path:polygon(0 100%,35% 68%,70% 35%,100% 0,100% 100%);background:linear-gradient(155deg,#a7fa7a 22%,#4ecc5f 64%,#0b7548 65%,#054735);pointer-events:none}
+.login-seat-outline{position:absolute;top:3%;right:5%;width:25%!important;height:28%!important;color:#528e7d;mask-image:linear-gradient(#000 30%,transparent 98%);pointer-events:none}
+.login-heading,.login-panel>form,.guide-download{position:relative;z-index:2}
+.login-panel input:not([type=checkbox]){border-color:#a4b2bb;background:#f5f7f8ed;box-shadow:inset 0 1px 1px #fff}
+.login-panel #login-button{background:radial-gradient(ellipse at 96% -25%,#98f36c 3%,transparent 44%),linear-gradient(118deg,#053c29,#086136);border-radius:20px}
+.login-panel #login-button:hover{background:linear-gradient(118deg,#075238,#098345)}
+.login-panel .guide-download{padding-top:0;border:0;margin-bottom:7px}
+.guide-download::before,.guide-download::after{content:"";flex:1;min-width:8px;border-top:1px solid #a9b9be}
+@media(max-width:1100px) and (min-width:821px){.login-shell .brand-panel{padding-left:clamp(20px,8vw,90px)}}
+@media(max-width:820px){
+ #app:has(.login-shell){padding:18px 0 24px}
+ .login-shell{width:min(92%,540px);grid-template-columns:1fr;gap:14px}
+ .login-shell .brand-panel{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;padding:20px 24px;background:linear-gradient(105deg,#073027,#072f2255)}
+ .login-photo{width:55%;opacity:.6}
+ .login-ribbon{display:none}
+ .login-shell .sage-logo{width:128px;margin-bottom:14px}
+ .brand-panel h1{font-size:clamp(25px,6vw,34px)}
+ .brand-panel h1 strong{display:inline}
+ .login-features{margin-top:14px}
+ .login-shell .login-panel{padding:24px clamp(17px,5vw,32px) 25px}
+ .login-seat-outline{opacity:.5}
+}
