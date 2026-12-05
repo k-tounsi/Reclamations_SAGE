@@ -216,6 +216,13 @@ function dash(){
  const metrics=[["list","Réclamations",tot],["clock","Ouvertes",tot-cl],
   ["check","Taux de résolution",`${tot?Math.round(cl/tot*100):0} %`],["warning","Réclamations critiques",crit]];
  return `<div class="g dashboard-metrics">${metrics.map(([icon,label,value])=>`<div class="card dashboard-metric" data-metric="${icon}"><span class="dashboard-metric-icon">${loginIcon(icon)}</span><div><div class="mu">${label}</div><div class="k">${value}</div></div></div>`).join("")}</div>
+ ${canExportClaims()?`<section class="card dashboard-project-export">
+  ${sectionTitle("download","Extraction par projet")}
+  <form class="toolbar" onsubmit="event.preventDefault();exportClaimsPdf(null,this.elements.project.value)">
+   <label>Projet<select name="project" required><option value="">Sélectionner un projet</option>${opts(PROJ)}</select></label>
+   <button class="p icon-button-label" type="submit">${loginIcon("download")} Exporter le projet en PDF</button>
+  </form>
+ </section>`:""}
  <div class="chart-grid"><div class="card">${sectionTitle("chart","Pareto des catégories de défaut")}${P.length?P.map(([c,n])=>{cum+=n;return `<div class="dash-bar"><span class="dash-bar-label">${esc(defectByCode(c)?`${c} — ${defectByCode(c).label}`:c)}</span><div class="dash-bar-track"><div class="bar" style="width:${n/P[0][1]*100}%"></div></div><span class="dash-bar-summary mu">${n} · cumul ${Math.round(cum/tot*100)} %</span></div>`}).join(""):emptyState("chart","Aucun défaut enregistré.")}</div>
  <div class="card">${sectionTitle("box","Pièces non conformes par projet")}${Object.keys(pj).length?Object.entries(pj).map(([p,n])=>`<div class="dash-bar"><span class="dash-bar-label">${esc(p)}</span><div class="dash-bar-track"><div class="bar" style="width:${n/mx*100}%;background:var(--c3)"></div></div><b class="dash-bar-summary">${n}</b></div>`).join(""):emptyState("box","Aucune pièce non conforme enregistrée.")}</div></div>`}
 const filters={query:"",project:"",status:"",order:"recent"};
@@ -293,28 +300,45 @@ function exportClaimPhotos(claim){
   </figure>`).join("")}</div>
  </section>`;
 }
-async function exportClaimsPdf(claimId=null){
+function exportClaimDossier(claim,subheading,filterSummary){
+ const facts=[
+  ["Projet",claim.projet],["Statut",claim.statut],["Criticité",criticalityLabels[claim.criticite]??"Normale"],
+  ["Émise le",fmt(claim.date_emission)],["Coiffe",claim.type_coiffe],["Version",claim.version],
+  ["Ligne",claim.ligne],["Équipe",claim.equipe],["Détecté par",claim.detecte_par],
+  ["Heure de détection",claim.heure_detection],["Famille du défaut",claim.type_defaut],["Défaut",defectDisplay(claim)],
+  ["Quantité initiale",claim.quantite_initiale],["Total des pièces non conformes",qty(claim)]
+ ];
+ if(claim.assignee_name)facts.push(["Responsable",claim.assignee_name]);
+ const occurrences=S.occ.filter(row=>row.rid==claim.id).map(row=>[fmt(row.t),row.src,row.q]);
+ const actions=S.act.filter(row=>row.rid==claim.id).map(row=>[row.type,row.desc,row.resp,fmt(row.t),row.statut]);
+ return `<table class="pdf-page-layout" role="presentation"><thead><tr><td></td></tr></thead><tfoot><tr><td></td></tr></tfoot>
+ <tbody><tr><td><header><img src="/sage-logo.png" alt="SAGE"><div><h1>Réclamation ${ref(claim)}</h1><p>${esc(subheading)}</p></div></header>
+ ${filterSummary?`<p>Filtres appliqués · ${esc(filterSummary)}</p>`:""}
+ <dl class="pdf-claim-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+ ${claim.commentaires?`<h2>Commentaires</h2><p>${esc(claim.commentaires)}</p>`:""}
+ ${exportClaimPhotos(claim)}
+ <h2>Relevés d’occurrence</h2>${pdfTable(["Date","Source","Quantité"],occurrences)}
+ <h2>Actions de traitement</h2>${pdfTable(["Type","Description","Pilote","Mise en place","Statut"],actions)}
+ </td></tr></tbody></table>`;
+}
+async function exportClaimsPdf(claimId=null,project=null){
  if(!canExportClaims()||$("#claims-pdf"))return;
  const claim=claimId==null?null:S.recs.find(row=>String(row.id)===String(claimId));
  if(claimId!=null&&!claim)return;
- const rows=claim?[claim]:matchingClaims();
- if(!rows.length)return;
+ if(project!==null&&!PROJ.includes(project))return;
+ const rows=claim?[claim]:project===null?matchingClaims():S.recs.filter(row=>row.projet===project).sort((a,b)=>a.id-b.id);
+ if(!rows.length){
+  if(project!==null)notice("Aucune réclamation pour ce projet.",true);
+  return;
+ }
  const report=document.createElement("section");
  report.id="claims-pdf";
- const title=claim?`Réclamation ${ref(claim)}`:"Réclamations qualité";
- const filtersUsed=[filters.query,filters.project,filters.status].filter(Boolean).join(" · ");
- const details=claim?`<dl class="pdf-claim-facts">${[
-  ["Version",claim.version],["Ligne",claim.ligne],["Équipe",claim.equipe],
-  ["Criticité",criticalityLabels[claim.criticite]??"Normale"],["Détecté par",claim.detecte_par],["Heure de détection",claim.heure_detection],["Famille du défaut",claim.type_defaut],
-  ["Quantité initiale",claim.quantite_initiale]
- ].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
- ${claim.commentaires?`<h2>Commentaires</h2><p>${esc(claim.commentaires)}</p>`:""}
- ${exportClaimPhotos(claim)}
- <h2>Relevés d’occurrence</h2>${pdfTable(["Date","Source","Quantité"],S.occ.filter(row=>row.rid==claim.id).map(row=>[fmt(row.t),row.src,row.q]))}
- <h2>Actions de traitement</h2>${pdfTable(["Type","Description","Pilote","Mise en place","Statut"],S.act.filter(row=>row.rid==claim.id).map(row=>[row.type,row.desc,row.resp,fmt(row.t),row.statut]))}`:"";
- report.innerHTML=`<header><img src="/sage-logo.png" alt="SAGE"><div><h1>${title}</h1><p>${fmt(new Date())}${claim?"":` · ${filteredClaimCount(rows.length)}`}</p></div></header>
- ${!claim&&filtersUsed?`<p>Filtres appliqués · ${esc(filtersUsed)}</p>`:""}
- ${pdfTable(["Référence","Émise le","Projet","Coiffe","Défaut","Qté","Criticité","Statut"],rows.map(row=>[ref(row),fmt(row.date_emission),row.projet,row.type_coiffe,defectDisplay(row),qty(row),criticalityLabels[row.criticite]??"Normale",row.statut]))}${details}${claim?"":rows.map(exportClaimPhotos).join("")}`;
+ const printedAt=fmt(new Date());
+ const filterSummary=!claim&&project===null?[filters.query,filters.project,filters.status].filter(Boolean).join(" · "):"";
+ report.innerHTML=rows.map((row,index)=>{
+  const subheading=claim?printedAt:`${project??"Réclamations qualité"} · ${index+1}/${rows.length} · ${printedAt}`;
+  return exportClaimDossier(row,subheading,index===0?filterSummary:"");
+ }).join("");
  document.body.append(report);
  try{
   await Promise.all([...report.querySelectorAll(".pdf-claim-photo")].map(image=>image.decode()));

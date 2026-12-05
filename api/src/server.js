@@ -699,22 +699,22 @@ app.post(
   }
 );
 
-app.get("/api/action-pilots", authenticate, requireRole(...CUTTING_ROLES), async (request, response) => {
+app.get("/api/action-pilots", authenticate, requireRole(...CUTTING_ROLES), async (_request, response) => {
   const { rows } = await pool.query(
     `SELECT id, nom_complet, matricule FROM users_roles
-     WHERE active AND (role = 'qualite_coupe' OR id = $1)
-     ORDER BY nom_complet, matricule`, [request.user.id]
+     WHERE active AND role = ANY($1::text[])
+     ORDER BY nom_complet, matricule`, [CUTTING_ROLES]
   );
   response.json({ pilots: rows });
 });
 
-async function resolveActionPilot(client, piloteId, actorId) {
+async function resolveActionPilot(client, piloteId) {
   const { rows: [pilot] } = await client.query(
     `SELECT id, nom_complet, matricule FROM users_roles
-     WHERE id = $1 AND active AND (role = 'qualite_coupe' OR id = $2) FOR SHARE`,
-    [piloteId, actorId]
+     WHERE id = $1 AND active AND role = ANY($2::text[]) FOR SHARE`,
+    [piloteId, CUTTING_ROLES]
   );
-  if (!pilot) throw httpError(400, "Sélectionnez un compte Qualité Coupe actif ou votre propre compte.");
+  if (!pilot) throw httpError(400, "Sélectionnez un compte Qualité Coupe ou Administrateur actif.");
   return pilot;
 }
 
@@ -739,7 +739,7 @@ app.post(
         if (claim.rows[0].statut !== "Prise en charge") {
           throw httpError(409, "La réclamation doit d’abord être prise en charge.");
         }
-        const pilot = await resolveActionPilot(client, piloteId, request.user.id);
+        const pilot = await resolveActionPilot(client, piloteId);
         return client.query(
           `INSERT INTO actions_capa (reclamation_id, type_action, description, responsable, responsable_id, date_mise_en_place, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -782,7 +782,7 @@ app.patch("/api/actions/:id", authenticate, requireRole(...CUTTING_ROLES), async
     let pilotId = action.responsable_id;
     let pilotName = action.responsable;
     if (piloteId && piloteId !== pilotId) {
-      const pilot = await resolveActionPilot(client, piloteId, request.user.id);
+      const pilot = await resolveActionPilot(client, piloteId);
       pilotId = pilot.id;
       pilotName = `${pilot.nom_complet} (${pilot.matricule})`;
     }

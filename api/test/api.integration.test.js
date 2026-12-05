@@ -245,6 +245,8 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   assert.deepEqual(pilotList.pilots.map(pilot => pilot.matricule).sort(), ["AD001", "QP001"]);
   assert.equal((await request("/api/action-pilots", { cookie: coutureLogin.cookie })).status, 403);
   const adminPilot = pilotList.pilots.find(pilot => pilot.matricule === "AD001");
+  const coupePilots = await request("/api/action-pilots", { cookie: coupeLogin.cookie }).then(result => result.json());
+  assert.deepEqual(coupePilots.pilots.map(pilot => pilot.matricule).sort(), ["AD001", "QP001"]);
   const addCorrective = piloteId => request(`/api/reclamations/${claimId}/actions`, {
     cookie: admin.cookie, method: "POST", body: {
       type: "Corrective", description: "Autre action corrective", piloteId,
@@ -267,10 +269,11 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   const makeTemporary = (claim, cookie, values = temporaryAction) => request(`/api/reclamations/${claim}/actions`, {
     cookie, method: "POST", body: values
   });
-  const temp = await makeTemporary(otherId, coupeLogin.cookie);
+  const temp = await makeTemporary(otherId, coupeLogin.cookie, { ...temporaryAction, piloteId: adminPilot.id });
   assert.equal(temp.status, 201);
   const { id: tempId } = await temp.json();
   const tempUrl = `/api/actions/${tempId}`;
+  assert.equal((await view(coupeLogin.cookie)).act.find(action => action.id === tempId).pilot_id, adminPilot.id);
   assert.equal((await request(tempUrl, { cookie: coutureLogin.cookie, method: "DELETE" })).status, 403);
   assert.equal((await request(tempUrl, {
     cookie: coupeLogin.cookie, method: "PATCH", body: { ...temporaryAction, description: "Saisie corrigée" }

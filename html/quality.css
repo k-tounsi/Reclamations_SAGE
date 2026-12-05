@@ -367,10 +367,17 @@ body:has(.login-shell){background:#041f19}
 
 /* Printable claims report */
 .claim-detail-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.dashboard-project-export{margin:14px 0}
 #claims-pdf{display:none}
+@page claims-report{margin:0 12mm}
 @media print{
  body.printing-claims #app{display:none!important}
- body.printing-claims #claims-pdf{display:block;color:#172b23;font:10pt/1.45 "Segoe UI",sans-serif}
+ body.printing-claims #claims-pdf{display:block;page:claims-report;color:#172b23;font:10pt/1.45 "Segoe UI",sans-serif}
+ #claims-pdf .pdf-page-layout{width:100%;table-layout:fixed}
+ #claims-pdf .pdf-page-layout > :is(thead,tbody,tfoot) > tr{break-inside:auto}
+ #claims-pdf .pdf-page-layout > :is(thead,tbody,tfoot) > tr > td{padding:0;border:0;font:inherit}
+ #claims-pdf .pdf-page-layout > :is(thead,tfoot) > tr > td{height:10mm}
+ #claims-pdf .pdf-page-layout > tfoot{display:table-footer-group}
  #claims-pdf header{display:flex;align-items:center;gap:18px;border-bottom:2px solid #17654e;padding-bottom:12px;margin-bottom:14px}
  #claims-pdf header img{width:27mm;padding:7px;background:#103d2f;border-radius:6px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
  #claims-pdf h1{font-size:21pt;margin-bottom:4px}
@@ -490,4 +497,9 @@ body:has(.login-shell){background:#041f19}
  #claims-pdf .pdf-claim-photo{display:block;max-width:100%;max-height:85mm;width:auto;height:auto}
  #claims-pdf .pdf-photo-grid figcaption{color:#40594e;font-size:8.5pt;margin-top:1mm}
  #claims-pdf .pdf-photo-grid .mk{print-color-adjust:exact}
+}
+@media print{
+ #claims-pdf .pdf-page-layout + .pdf-page-layout{break-before:page}
+ #claims-pdf .pdf-claim-facts dd{overflow-wrap:anywhere}
+ #claims-pdf h2{break-after:avoid}
 }
