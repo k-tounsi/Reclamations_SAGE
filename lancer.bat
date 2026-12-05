@@ -6,5 +6,5 @@ if not exist .env (
 )
 docker compose up -d --build
 if errorlevel 1 exit /b 1
-start http://localhost:8080
+start http://localhost:8083
 pause

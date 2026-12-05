@@ -8,12 +8,10 @@ const validClaim = {
   projet: "P6 Forvia",
   type_coiffe: "Assise Avant",
   version: "Cuir Noir",
-  ligne: "Ligne 1",
+  ligne: "SA/FSB/DAV",
   equipe: "Équipe A",
-  detecte_par: "Agent qualité M123",
   heure_detection: "10:30",
-  type_defaut: "Dimensionnel",
-  categorie: "Dimension hors standard",
+  code_defaut: "DC1",
   quantite_initiale: 2,
   photo_url: null,
   annotations_json: [[25, 50]],
@@ -24,8 +22,14 @@ test("accepts a complete claim and its bounded annotation", () => {
   assert.equal(validateClaim(validClaim), true);
 });
 
-test("rejects unknown categories, invalid quantities and out-of-image annotations", () => {
-  assert.equal(validateClaim({ ...validClaim, categorie: "Autre valeur" }), false);
+test("accepts the four production codes and rejects old line labels for new claims", () => {
+  for (const ligne of ["SA/FSB/DAV", "CA/FSC/CAV", "SP/RSB/DAR", "CP/RSC/CAR"]) assert.equal(validateClaim({ ...validClaim, ligne }), true);
+  assert.equal(validateClaim({ ...validClaim, ligne: "Ligne 1" }), false);
+});
+
+test("rejects unknown defect codes, invalid quantities and out-of-image annotations", () => {
+  assert.equal(validateClaim({ ...validClaim, code_defaut: "DC99" }), false);
+  assert.equal(validateClaim({ ...validClaim, code_defaut: undefined, categorie: "Défaut Dimension" }), false);
   assert.equal(validateClaim({ ...validClaim, quantite_initiale: 0 }), false);
   assert.equal(validateClaim({ ...validClaim, annotations_json: [[101, 50]] }), false);
 });

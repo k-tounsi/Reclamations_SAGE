@@ -6,21 +6,62 @@ Pré-requis : Docker Desktop (Windows/Mac) ou Docker Engine + Compose (Linux).
 Premier démarrage
 -----------------
 1. Copier .env.example vers .env.
-2. Renseigner toutes les valeurs de mot de passe avec des secrets uniques
-   (au moins 12 caractères). Ne jamais partager ni publier le fichier .env.
+2. Configurer le mot de passe PostgreSQL dans .env. Conserver .env en privé.
 3. Windows : lancer lancer.bat. Linux/Mac : lancer ./lancer.sh.
-4. Ouvrir http://localhost:8080.
+4. Ouvrir http://localhost:8083 avec le docker-compose.override.yml fourni.
 
-Comptes initiaux
-----------------
-M001  : Manager Usine
-QC001 : Qualité Ligne Couture
-QP001 : Qualité Coupe
+Comptes et connexion
+--------------------
+Au premier démarrage, se connecter en tant que super administrateur avec
+le matricule 5235 et le mot de passe provisoire 5235. L’écran de changement
+s’ouvre immédiatement et exige un nouveau mot de passe d’au moins
+8 caractères. La jauge estime la robustesse pendant la saisie. Effectuer cette étape avant d’ouvrir l’application aux employés.
 
-Chaque compte utilise le mot de passe correspondant configuré dans .env.
-Les mots de passe sont stockés sous forme hachée. Changer les valeurs dans .env
-après le premier démarrage ne remplace pas les mots de passe déjà enregistrés.
-Le guide d’utilisation est téléchargeable depuis l’écran de connexion.
+Rôles proposés à la création :
+- Qualité Ligne Couture : déclaration et accès à ses propres réclamations,
+  avec relevés Couture et audit des actions correspondantes.
+- Qualité Coupe : accès à la file des dossiers non attribués et aux dossiers
+  pris en charge par ce compte, avec relevés et actions de traitement.
+- Administrateur : consultation et filtres de tous les dossiers, export PDF,
+  fonctions Qualité Coupe et création de comptes Qualité.
+- Super administrateur : administration des comptes, activation,
+  désactivation et réinitialisation des mots de passe.
+
+Les anciens comptes Manager Usine et Émetteur voient uniquement les dossiers
+qu’ils ont saisis jusqu’à leur réaffectation. Pour exporter la liste filtrée ou
+un dossier, cliquer sur « Exporter en PDF », puis choisir « Enregistrer
+au format PDF » dans la boîte d’impression du navigateur.
+
+Le matricule sert d’identifiant et de mot de passe provisoire par défaut.
+Il est unique, casse et espaces en bord ignorés. Le mot de passe provisoire
+peut être personnalisé à la création ou à la réinitialisation.
+
+La réinitialisation remplace le mot de passe par celui affiché à transmettre
+à l’employé et révoque les sessions du compte. L’employé doit changer
+ce mot de passe à sa prochaine connexion. Après cinq échecs, le matricule
+est bloqué pendant 15 minutes. Une connexion réussie remet à zéro le compteur.
+Chaque utilisateur peut changer son mot de passe dans « Modifier mon compte ».
+
+Validation obligatoire dans Sage RH
+-----------------------------------
+Configurer une seule fois dans le .env de Réclamations l’adresse
+RH_API_BASE_URL (suffixe /api/v1), RH_SERVICE_MATRICULE et RH_SERVICE_PASSWORD.
+Utiliser un compte RH dédié déjà autorisé à consulter les employés. Sage RH
+remplace les jetons du compte à chaque connexion. Garder les identifiants
+côté serveur et utiliser HTTPS ou un réseau privé de confiance.
+
+Réclamations se connecte automatiquement à Sage RH et renouvelle son accès
+si nécessaire. Aucune session Sage RH ouverte dans un navigateur n’est requise.
+Dans « Comptes employés », rechercher le matricule puis confirmer la création.
+Le nom, le département et le poste proviennent de la fiche RH. Si Sage RH
+est indisponible ou ne confirme pas un employé actif, la création est bloquée.
+Les comptes déjà créés peuvent continuer à se connecter à Réclamations.
+
+Défauts Coupe
+-------------
+La création d’une réclamation utilise la codification SAGE-FOR-QUA-11.
+Le choix d’un code renseigne le défaut et affiche la réaction du
+référentiel. Les anciennes réclamations conservent leur libellé.
 
 Données et sécurité
 -------------------
@@ -38,3 +79,9 @@ contiennent des données sensibles et ne doivent pas être publiés.
 
 Les anciennes données stockées uniquement dans le navigateur ne sont pas
 importées automatiquement dans PostgreSQL.
+
+Photos des réclamations
+-----------------------
+Les images sont conservées dans PostgreSQL et incluses dans ses sauvegardes.
+L'application autorise jusqu'à 3 images par réclamation. L'accès aux images
+suit les droits de consultation de chaque réclamation.

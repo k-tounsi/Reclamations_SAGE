@@ -1,0 +1,119 @@
+{
+  "reference": "SAGE-FOR-QUA-11",
+  "defects": [
+    {
+      "code": "DM1",
+      "group": "Matière",
+      "label": "Empiècement sale",
+      "reaction": "A retoucher"
+    },
+    {
+      "code": "DM2",
+      "group": "Matière",
+      "label": "Défaut textile: fil tiré",
+      "reaction": "A rebuter le découpe ou la coiffe"
+    },
+    {
+      "code": "DM3",
+      "group": "Matière",
+      "label": "Défaut textile: nuance couleur",
+      "reaction": "Donner la coiffe à la AQF"
+    },
+    {
+      "code": "DM4",
+      "group": "Matière",
+      "label": "Défaut textile: défaut signalé",
+      "reaction": "A rebuter le découpe ou la coiffe"
+    },
+    {
+      "code": "DM5",
+      "group": "Matière",
+      "label": "Défaut textile: tâche sur empiècement",
+      "reaction": "Dépond de la tache"
+    },
+    {
+      "code": "DM6",
+      "group": "Matière",
+      "label": "Défaut textile: sens du tissu NC",
+      "reaction": "A rebuter le découpe ou la coiffe"
+    },
+    {
+      "code": "DM7",
+      "group": "Matière",
+      "label": "Mélange tissu",
+      "reaction": "A retoucher"
+    },
+    {
+      "code": "DM8",
+      "group": "Matière",
+      "label": "Cassure",
+      "reaction": "Donner la coiffe à la AQF"
+    },
+    {
+      "code": "DC1",
+      "group": "Coupe",
+      "label": "Défaut Dimension",
+      "reaction": "Retouche"
+    },
+    {
+      "code": "DC2",
+      "group": "Coupe",
+      "label": "Coupe irrégulière",
+      "reaction": "A retoucher"
+    },
+    {
+      "code": "DC3",
+      "group": "Coupe",
+      "label": "Mélanges",
+      "reaction": "Tri"
+    },
+    {
+      "code": "DC4",
+      "group": "Coupe",
+      "label": "Problème fente",
+      "reaction": "A Retoucher"
+    },
+    {
+      "code": "DC5",
+      "group": "Coupe",
+      "label": "Problème crans",
+      "reaction": "A Retoucher"
+    },
+    {
+      "code": "DC6",
+      "group": "Coupe",
+      "label": "Problème Forme interieur/Drill",
+      "reaction": "A Retoucher"
+    },
+    {
+      "code": "DC7",
+      "group": "Coupe",
+      "label": "Avancement de Lame",
+      "reaction": "A scraper"
+    },
+    {
+      "code": "DC8",
+      "group": "Coupe",
+      "label": "Mélanges Tissu",
+      "reaction": "A scraper"
+    },
+    {
+      "code": "DC9",
+      "group": "Coupe",
+      "label": "Recouvrement",
+      "reaction": "A scraper"
+    },
+    {
+      "code": "DC10",
+      "group": "Coupe",
+      "label": "Motif tissu décalé",
+      "reaction": "A retoucher"
+    },
+    {
+      "code": "DC11",
+      "group": "Coupe",
+      "label": "Coup de lame",
+      "reaction": "A scraper"
+    }
+  ]
+}

@@ -17,6 +17,8 @@
     "express": "^5.1.0",
     "express-rate-limit": "^8.1.0",
     "helmet": "^8.1.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "sweetalert2": "^11.26.26",
+    "zxcvbn": "^4.4.2"
   }
 }

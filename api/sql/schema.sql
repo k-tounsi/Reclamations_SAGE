@@ -2,10 +2,21 @@ CREATE TABLE IF NOT EXISTS users_roles (
     id BIGSERIAL PRIMARY KEY,
     matricule TEXT NOT NULL UNIQUE,
     nom_complet TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('manager', 'qualite_couture', 'qualite_coupe')),
+    role TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS departement TEXT NOT NULL DEFAULT '';
+ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS poste TEXT NOT NULL DEFAULT '';
+ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE users_roles DROP CONSTRAINT IF EXISTS users_roles_role_check;
+UPDATE users_roles SET role = 'emetteur' WHERE role = 'employe';
+ALTER TABLE users_roles ADD CONSTRAINT users_roles_role_check
+    CHECK (role IN ('manager', 'qualite_couture', 'qualite_coupe', 'emetteur', 'administrateur', 'super_admin'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_matricule_normalized ON users_roles (UPPER(BTRIM(matricule)));
 
 CREATE TABLE IF NOT EXISTS reclamations (
     id BIGSERIAL PRIMARY KEY,
@@ -28,6 +39,53 @@ CREATE TABLE IF NOT EXISTS reclamations (
     created_by BIGINT NOT NULL REFERENCES users_roles(id)
 );
 
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS code_defaut TEXT;
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS pris_en_charge_par BIGINT REFERENCES users_roles(id);
+
+UPDATE reclamations
+SET ligne = production.code
+FROM (VALUES
+    ('Ligne 1', 'SA/FSB/DAV'),
+    ('Ligne 2', 'CA/FSC/CAV'),
+    ('Ligne 3', 'SP/RSB/DAR'),
+    ('Ligne 4', 'CP/RSC/CAR')
+) AS production(ancien_libelle, code)
+WHERE reclamations.ligne = production.ancien_libelle;
+
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS criticite TEXT NOT NULL DEFAULT 'normale'
+    CHECK (criticite IN ('faible', 'normale', 'critique'));
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS defect_reaction TEXT;
+
+CREATE TABLE IF NOT EXISTS defect_catalog (
+    code TEXT PRIMARY KEY,
+    "group" TEXT NOT NULL,
+    label TEXT NOT NULL,
+    reaction TEXT NOT NULL DEFAULT '',
+    active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS reclamation_photos (
+    reclamation_id BIGINT NOT NULL REFERENCES reclamations(id) ON DELETE CASCADE,
+    position SMALLINT NOT NULL CHECK (position BETWEEN 1 AND 10),
+    mime_type TEXT NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    content BYTEA NOT NULL,
+    annotations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    PRIMARY KEY (reclamation_id, position)
+);
+
+WITH imported AS (
+    INSERT INTO reclamation_photos (reclamation_id, position, mime_type, content, annotations_json)
+    SELECT id, 1, split_part(split_part(photo_url, ';', 1), ':', 2),
+           decode(split_part(photo_url, ',', 2), 'base64'), annotations_json
+    FROM reclamations
+    WHERE photo_url ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$'
+      AND length(split_part(photo_url, ',', 2)) % 4 = 0
+    ON CONFLICT DO NOTHING
+    RETURNING reclamation_id
+)
+UPDATE reclamations SET photo_url = NULL
+WHERE id IN (SELECT reclamation_id FROM imported);
+
 CREATE TABLE IF NOT EXISTS occurrences_log (
     id BIGSERIAL PRIMARY KEY,
     reclamation_id BIGINT NOT NULL REFERENCES reclamations(id) ON DELETE CASCADE,
@@ -47,9 +105,11 @@ CREATE TABLE IF NOT EXISTS actions_capa (
     statut TEXT NOT NULL DEFAULT 'Planifiée'
         CHECK (statut IN ('Planifiée', 'En cours', 'Implémentée')),
     efficace BOOLEAN NOT NULL DEFAULT FALSE,
-    created_by BIGINT NOT NULL REFERENCES users_roles(id),
-    UNIQUE (reclamation_id, type_action)
+    created_by BIGINT NOT NULL REFERENCES users_roles(id)
 );
+
+ALTER TABLE actions_capa DROP CONSTRAINT IF EXISTS actions_capa_reclamation_id_type_action_key;
+ALTER TABLE actions_capa ADD COLUMN IF NOT EXISTS responsable_id BIGINT REFERENCES users_roles(id);
 
 CREATE TABLE IF NOT EXISTS audit_checks (
     id BIGSERIAL PRIMARY KEY,
@@ -60,11 +120,20 @@ CREATE TABLE IF NOT EXISTS audit_checks (
     created_by BIGINT NOT NULL REFERENCES users_roles(id)
 );
 
+CREATE TABLE IF NOT EXISTS login_attempts (
+    matricule TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS user_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users_roles(id) ON DELETE CASCADE,
     expires_at TIMESTAMPTZ NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_reclamations_createur ON reclamations (created_by);
+CREATE INDEX IF NOT EXISTS idx_reclamations_responsable ON reclamations (pris_en_charge_par);
 
 CREATE INDEX IF NOT EXISTS idx_reclamations_recurrence
     ON reclamations (projet, type_coiffe, categorie, id);
