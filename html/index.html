@@ -257,7 +257,13 @@ function emptyState(icon,title){
 }
 const filters={query:"",emitter:"",project:"",status:"",order:"recent"};
 function list(){
- return `<section class="card"><div class="toolbar" aria-label="Filtres des réclamations">
+ const openClaims=new Set(S.recs.filter(claim=>claim.statut!=="Clôturée").map(claim=>String(claim.id)));
+ const newCount=S.recs.filter(claim=>claimStatusLabel(claim)==="Nouvelle").length;
+ const plannedCount=S.act.filter(action=>action.statut==="Planifiée"&&openClaims.has(String(action.rid))).length;
+ return `<section class="claim-list-overview" aria-label="Réclamations et actions en attente">
+ <div class="claim-list-metric" data-active="${newCount>0}"><span class="claim-list-metric-icon">${loginIcon("list")}</span><div><strong>${newCount}</strong><span>Réclamations à prendre en charge</span></div></div>
+ <div class="claim-list-metric" data-active="${plannedCount>0}"><span class="claim-list-metric-icon">${loginIcon("clock")}</span><div><strong>${plannedCount}</strong><span>Actions planifiées à démarrer</span></div></div>
+ </section><section class="card"><div class="toolbar" aria-label="Filtres des réclamations">
  <label class="search">Émetteur<input id="claim-emitter-search" type="search" placeholder="Nom ou matricule" value="${esc(filters.emitter)}" oninput="filterList()"></label>
  ${canExportClaims()?`
  <label class="search">Rechercher<input id="q" type="search" placeholder="Ex. REC-0001, coupe irrégulière" value="${esc(filters.query)}" oninput="filterList()"></label>
@@ -293,8 +299,9 @@ function matchingClaims(){
    ((!filters.status||claimStatusLabel(r)===filters.status)&&(!filters.project||r.projet===filters.project)&&
     searchText([ref(r),r.projet,r.type_coiffe,defectDisplay(r),r.ligne].join(" ")).includes(query)));
  }).sort((a,b)=>{
+  const newOrder=Number(claimStatusLabel(b)==="Nouvelle")-Number(claimStatusLabel(a)==="Nouvelle");
   const closedOrder=Number(a.statut==="Clôturée")-Number(b.statut==="Clôturée");
-  return closedOrder||(!admin||filters.order==="recent"?b.id-a.id:a.id-b.id);
+  return newOrder||closedOrder||(!admin||filters.order==="recent"?b.id-a.id:a.id-b.id);
  });
 }
 function filteredClaimCount(count){return `${count} résultat${count===1?"":"s"} sur ${S.recs.length}`}
@@ -306,15 +313,18 @@ function isActionPilot(action){
 }
 function groupedClaimRows(rows){
  const pilotClaims=new Set(S.act.filter(action=>action.statut!=="Implémentée"&&isActionPilot(action)).map(action=>String(action.rid)));
+ const newClaims=rows.filter(claim=>claimStatusLabel(claim)==="Nouvelle");
  const groups=[
   ["Réclamations prises en charge par vous",[]],
   ["Réclamations où vous avez des actions à faire",[]],
   ["Autres réclamations",[]]
  ];
  for(const claim of rows){
+  if(claimStatusLabel(claim)==="Nouvelle")continue;
   const group=isClaimOwner(claim)?0:claim.statut!=="Clôturée"&&pilotClaims.has(String(claim.id))?1:2;
   groups[group][1].push(claim);
  }
+ if(newClaims.length)groups.unshift(["Nouvelles réclamations",newClaims]);
  return groups.map(([label,claims])=>`<section class="claim-access-group">
   <h3>${label} <span class="count-label">${claims.length}</span></h3>
   ${claims.length?claimRows(claims):'<p class="mu">Aucune réclamation.</p>'}

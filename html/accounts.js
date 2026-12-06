@@ -105,12 +105,13 @@ function roleOptions(roles,selected){
  return roles.map(role=>`<option value="${role}" ${role===selected?"selected":""}>${accountRoles[role]}</option>`).join("");
 }
 function accountsView(){
- const canCreate=me.r==="super_admin";
- const roles=[...qualityRoles,"administrateur","super_admin"];
+ const isSuperAdmin=me.r==="super_admin";
+ const defaultRole=isSuperAdmin?"qualite_couture":"administrateur";
+ const roles=isSuperAdmin?[...qualityRoles,"administrateur","super_admin"]:["administrateur"];
  return `<div class="account-metrics">
  ${[["total","Total des comptes","users"],["active","Comptes actifs","check"],["inactive","Comptes inactifs","clock"],["departments","Départements","building"]].map(([key,label,icon])=>`<div class="card account-metric" data-metric="${key}"><span class="account-metric-icon">${loginIcon(icon)}</span><div><span>${label}</span><strong id="account-metric-${key}">—</strong></div></div>`).join("")}
- </div><div class="account-columns ${canCreate?"":"account-columns-single"}">${canCreate?`<section class="card account-card account-create-card">
- <h2 class="account-card-title">${loginIcon("userPlus")}Créer un compte</h2>
+ </div><div class="account-columns"><section class="card account-card account-create-card">
+ <h2 class="account-card-title">${loginIcon("userPlus")}${isSuperAdmin?"Créer un compte":"Créer un compte administrateur"}</h2>
  <div class="account-card-body">
  <form onsubmit="createAccount(event)">
  <div class="rh-lookup">
@@ -125,11 +126,11 @@ function accountsView(){
  <label>Poste occupé<input name="poste" readonly></label>
  </div>
  <div class="account-fields account-role-fields">
- <label>Rôle<select name="role">${roleOptions(roles,"qualite_couture")}</select></label>
- <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:"Matricule par défaut",required:false})}</div>
+ <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,defaultRole)}</select></label>
+ <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:isSuperAdmin?"Matricule par défaut":"Au moins 8 caractères",required:!isSuperAdmin})}</div>
  </div>
- <div class="account-create-actions"><p class="mu">Modifiable. Un mot de passe personnalisé doit contenir au moins 8 caractères.</p><button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button></div>
- </form></div></section>`:""}
+ <div class="account-create-actions"><p class="mu">Pour un compte administrateur, choisissez un mot de passe provisoire d’au moins 8 caractères, différent du matricule.</p><button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button></div>
+ </form></div></section>
  <section class="card account-card account-list-card">
  <h2 class="account-card-title">${loginIcon("users")}Comptes existants <span id="account-count" role="status">Chargement…</span></h2>
  <div class="account-card-body">
@@ -187,13 +188,21 @@ function accountRow(user){
  const id=esc(user.id);
  const canToggle=me.r==="super_admin"&&user.role!=="super_admin";
  return `<tr><td><strong>${esc(user.matricule)}</strong></td><td>${esc(user.nom_complet)}</td><td>${esc(user.departement||"—")}</td><td>${esc(user.poste||"—")}</td>
- <td>${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(qualityRoles,user.role)}</select>`:accountRoles[user.role]}</td>
+ <td>${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions([...qualityRoles,"administrateur"],user.role)}</select>`:accountRoles[user.role]}</td>
  <td><span class="account-status ${user.active?"active":"inactive"}">${user.active?"Actif":"Désactivé"}</span></td>
  <td><div class="account-actions account-row-actions">${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:"—"}</div></td></tr>`;
 }
 const rhFields=["nom_complet","departement","poste"];
+function updateCreationPassword(form){
+ const password=form.elements.temporaryPassword;
+ const needsCustom=form.elements.role.value==="administrateur";
+ const matricule=form.elements.matricule.value.trim().toUpperCase();
+ password.required=needsCustom;
+ password.placeholder=needsCustom?"Au moins 8 caractères":"Matricule par défaut";
+ if(needsCustom&&password.value===matricule)password.value="";
+}
 function accountMatriculeChanged(form){
- form.elements.temporaryPassword.value=form.elements.matricule.value.trim().toUpperCase();
+ if(form.elements.role.value!=="administrateur")form.elements.temporaryPassword.value=form.elements.matricule.value.trim().toUpperCase();
  clearRhLookup(form);
 }
 function clearRhLookup(form){
@@ -216,7 +225,7 @@ async function findRhEmployee(button){
   field.focus();
   return;
  }
- if(!form.elements.temporaryPassword.value)form.elements.temporaryPassword.value=matricule;
+ if(!form.elements.temporaryPassword.value&&form.elements.role.value!=="administrateur")form.elements.temporaryPassword.value=matricule;
  clearRhLookup(form);
  button.disabled=true;
  status.textContent="Recherche dans Sage RH…";
@@ -242,7 +251,7 @@ async function createAccount(event){
  button.disabled=true;
  try{
   const data=await api("/api/users",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(form)))});
-  clearRhLookup(form);form.reset();
+  clearRhLookup(form);form.reset();updateCreationPassword(form);
   if(tab==="users"){
    $("#account-search").value=data.user.matricule;
    $("#account-department").value="";$("#account-status").value="";$("#account-role").value="";accountPage=0;

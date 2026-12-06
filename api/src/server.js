@@ -412,7 +412,9 @@ function provisionalPassword(matricule, value) {
 }
 
 function canAssignRole(actor, role) {
-  return QUALITY_ROLES.includes(role) || (actor === "super_admin" && ADMIN_ROLES.includes(role));
+  return actor === "super_admin"
+    ? QUALITY_ROLES.includes(role) || ADMIN_ROLES.includes(role)
+    : actor === "administrateur" && role === "administrateur";
 }
 
 app.get("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
@@ -422,7 +424,7 @@ app.get("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request,
   response.json({ users: result.rows });
 });
 
-app.get("/api/users/rh/:matricule", authenticate, requireRole("super_admin"), async (request, response) => {
+app.get("/api/users/rh/:matricule", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   response.set("Cache-Control", "no-store");
   const matricule = request.params.matricule.trim().toUpperCase();
   if (!validMatricule(matricule)) throw httpError(400, "Saisissez un matricule valide.");
@@ -430,12 +432,15 @@ app.get("/api/users/rh/:matricule", authenticate, requireRole("super_admin"), as
   response.json({ employee });
 });
 
-app.post("/api/users", authenticate, requireRole("super_admin"), async (request, response) => {
+app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { role = "qualite_couture", temporaryPassword } = request.body || {};
   const matricule = typeof request.body?.matricule === "string" ? request.body.matricule.trim().toUpperCase() : "";
   if (!validMatricule(matricule)) throw httpError(400, "Saisissez un matricule valide.");
   if (!canAssignRole(request.user.role, role)) throw httpError(403, "Vous ne pouvez pas attribuer ce rôle.");
   const password = provisionalPassword(matricule, temporaryPassword);
+  if (role === "administrateur" && password === matricule) {
+    throw httpError(400, "Choisissez un mot de passe provisoire différent du matricule pour ce compte administrateur.");
+  }
   const existing = await pool.query("SELECT 1 FROM users_roles WHERE matricule = $1", [matricule]);
   if (existing.rowCount) throw httpError(409, "Ce matricule possède déjà un compte.");
   const { nom_complet, departement, poste } = await lookupEmployee(matricule);
@@ -451,7 +456,7 @@ app.post("/api/users", authenticate, requireRole("super_admin"), async (request,
 
 app.patch("/api/users/:id/role", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { role } = request.body || {};
-  if (!QUALITY_ROLES.includes(role)) throw httpError(403, "Sélectionnez un rôle métier.");
+  if (!QUALITY_ROLES.includes(role) && role !== "administrateur") throw httpError(403, "Sélectionnez un rôle métier ou Administrateur.");
   if (!/^\d{1,18}$/.test(request.params.id)) throw httpError(400, "Identifiant de compte invalide.");
   const result = await pool.query(
     `UPDATE users_roles SET role = $1 WHERE id = $2 AND role = ANY($3::text[]) RETURNING ${USER_FIELDS}`,
