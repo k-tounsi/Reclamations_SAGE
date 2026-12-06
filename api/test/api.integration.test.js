@@ -234,6 +234,30 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   }
   assert.equal((await assign(admin.cookie, coupeUser.id, claimId)).status, 409);
   assert.equal((await assign(admin.cookie, coupeUser.id)).status, 204);
+  const nextAssignment = () => request("/api/claim-notifications/next", { cookie: coupeLogin.cookie })
+    .then(response => response.json());
+  const assignment = (await nextAssignment()).notification;
+  assert.equal(assignment.kind, "claim_assigned");
+  assert.equal(assignment.claim_id, otherId);
+  const firstReceipt = (await view(coupeLogin.cookie)).recs.find(row => row.id === otherId).received_at;
+  assert.ok(Number.isFinite(Date.parse(firstReceipt)));
+  const adminId = users.find(user => user.matricule === "AD001").id;
+  const reassign = (id, assigneeId, previousAssigneeId) => request(`/api/reclamations/${id}/accept`, {
+    method: "POST", cookie: admin.cookie, body: { assigneeId, previousAssigneeId }
+  });
+  assert.equal((await reassign(otherId, adminId, coupeUser.id)).status, 204);
+  assert.equal((await nextAssignment()).notification, null);
+  assert.equal((await reassign(otherId, coupeUser.id, coupeUser.id)).status, 409);
+  assert.equal((await reassign(otherId, coupeUser.id, adminId)).status, 204);
+  const reassigned = await nextAssignment();
+  assert.equal(reassigned.unread, 1);
+  assert.equal(reassigned.notification.kind, "claim_assigned");
+  assert.notEqual(reassigned.notification.id, assignment.id);
+  const currentReceipt = (await view(coupeLogin.cookie)).recs.find(row => row.id === otherId).received_at;
+  assert.ok(Date.parse(currentReceipt) >= Date.parse(firstReceipt));
+  assert.equal((await request(`/api/claim-notifications/${reassigned.notification.id}/ack`, {
+    method: "POST", cookie: coupeLogin.cookie
+  })).status, 204);
   assert.equal((await view(coupeLogin.cookie)).recs.find(row => row.id === otherId).assignee_name, "QP001");
   assert.equal((await view(coupeLogin.cookie)).recs.find(row => row.id === otherId).assigned, true);
   assert.equal((await request(`/api/reclamations/${claimId}/occurrences`, {
@@ -313,6 +337,8 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   assert.equal(planned.type, "Corrective");
   assert.equal(planned.resp, "QP001 (QP001)");
 
+  const submit = (cookie = admin.cookie) => request(`/api/reclamations/${claimId}/submit-treatment`, { method: "POST", cookie });
+  assert.equal((await submit()).status, 409);
   const coupePatch = await request(`/api/actions/${actionIds.Sécurisation}/status`, { method: "PATCH", cookie: coupeLogin.cookie, body: { statut: "En cours" } });
   assert.equal(coupePatch.status, 404);
   assert.deepEqual((await view(otherCouture.cookie)).act, []);
@@ -331,14 +357,10 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
     assert.equal((await request(assignedUrl + "/status", {
       cookie: coupeLogin.cookie, method: "PATCH", body: { statut }
     })).status, 200);
+    assert.equal((await request(assignedUrl, { cookie: admin.cookie, method: "PATCH", body: temporaryAction })).status, 409);
+    assert.equal((await request(assignedUrl, { cookie: admin.cookie, method: "DELETE" })).status, 409);
   }
-  assert.equal((await request(assignedUrl, {
-    cookie: admin.cookie, method: "PATCH", body: { ...temporaryAction, type: "Corrective" }
-  })).status, 204);
-  const revised = (await view(coupeLogin.cookie)).act.find(action => action.id === duplicateId);
-  assert.equal(revised.statut, "Planifiée");
-  assert.equal(revised.pilot_id, coupeUser.id);
-  for (const id of [...Object.values(actionIds), duplicateId]) {
+  for (const id of Object.values(actionIds)) {
     for (const statut of ["En cours", "Implémentée"]) {
       const response = await request(`/api/actions/${id}/status`, {
         cookie: admin.cookie,
@@ -354,44 +376,182 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   assert.equal((await request(`/api/actions/${actionIds.Corrective}/audit`, { method: "PUT", cookie: coutureLogin.cookie, body: { conf: "Conforme", obs: "Audit en cours" } })).status, 204);
   assert.equal((await view(coutureLogin.cookie)).aud.length, 1);
   assert.deepEqual((await view(otherCouture.cookie)).aud, []);
-  const positiveOccurrence = await request(`/api/reclamations/${claimId}/occurrences`, {
-    cookie: coutureLogin.cookie,
-    method: "POST",
-    body: { source: "Couture", quantite: 1, date_heure: new Date().toISOString() }
-  });
-  assert.equal(positiveOccurrence.status, 201);
-
-  assert.equal((await request(`/api/actions/${actionIds.Corrective}/evaluate`, {
-    method: "POST", cookie: otherCouture.cookie
-  })).status, 404);
-  const ineffectiveEvaluation = await request(`/api/actions/${actionIds.Corrective}/evaluate`, {
-    cookie: coutureLogin.cookie,
-    method: "POST"
-  });
-  assert.equal(ineffectiveEvaluation.status, 409);
-
-  const zeroOccurrence = await request(`/api/reclamations/${claimId}/occurrences`, {
-    cookie: coutureLogin.cookie,
-    method: "POST",
-    body: { source: "Couture", quantite: 0, date_heure: new Date().toISOString() }
-  });
-  assert.equal(zeroOccurrence.status, 201);
-
-  const evaluate = await request(`/api/actions/${actionIds.Corrective}/evaluate`, {
-    cookie: coutureLogin.cookie,
-    method: "POST"
-  });
-  assert.equal(evaluate.status, 204);
-  assert.equal((await view(admin.cookie)).recs.find(claim => claim.id === claimId).statut, "Prise en charge");
-  const secondEvaluation = await request(`/api/actions/${duplicateId}/evaluate`, {
-    method: "POST", cookie: coutureLogin.cookie
-  });
-  assert.equal(secondEvaluation.status, 204);
+  const evaluateAction = (id, effective, cookie = coutureLogin.cookie) =>
+    request(`/api/actions/${id}/evaluate`, { method: "POST", cookie, body: { effective } });
+  const nextNotice = async cookie => (await request("/api/claim-notifications/next", { cookie }).then(result => result.json())).notification;
+  const ack = (notice, cookie) => request(`/api/claim-notifications/${notice.id}/ack`, { method: "POST", cookie });
+  assert.equal((await evaluateAction(actionIds.Corrective, true)).status, 409);
+  assert.equal((await submit(coupeLogin.cookie)).status, 403);
+  assert.equal((await submit()).status, 204);
+  assert.equal((await submit()).status, 409);
+  const firstNotice = await nextNotice(coutureLogin.cookie);
+  assert.equal(firstNotice.kind, "review_requested");
+  assert.equal(firstNotice.claim_id, claimId);
+  const inbox = await request("/api/claim-notifications/next", { cookie: coutureLogin.cookie }).then(result => result.json());
+  assert.equal(inbox.unread, 1);
+  assert.deepEqual(inbox.notifications.map(item => item.id), [firstNotice.id]);
+  assert.equal((await nextNotice(otherCouture.cookie)), null);
+  assert.equal((await ack(firstNotice, otherCouture.cookie)).status, 204);
+  assert.equal((await nextNotice(coutureLogin.cookie)).id, firstNotice.id);
+  assert.equal((await ack(firstNotice, coutureLogin.cookie)).status, 204);
+  assert.equal(await nextNotice(coutureLogin.cookie), null);
+  assert.equal((await evaluateAction(actionIds.Corrective, true, otherCouture.cookie)).status, 404);
+  assert.equal((await evaluateAction(actionIds.Sécurisation, true)).status, 204);
+  assert.equal((await evaluateAction(duplicateId, false)).status, 204);
+  const reopened = await view(admin.cookie);
+  assert.equal(reopened.recs.find(claim => claim.id === claimId).treatment_submitted_at, null);
+  assert.equal(reopened.act.find(action => action.id === duplicateId).statut, "En cours");
+  assert.equal(reopened.act.find(action => action.id === actionIds.Sécurisation).efficace, true);
+  const readingNotice = await nextNotice(admin.cookie);
+  assert.equal(readingNotice.kind, "occurrence_added");
+  assert.equal(readingNotice.details.addedCount, 1);
+  assert.equal(readingNotice.details.becameCritical, false);
+  assert.equal((await ack(readingNotice, admin.cookie)).status, 204);
+  const rejected = await nextNotice(admin.cookie);
+  assert.equal(rejected.kind, "action_rejected");
+  assert.equal((await ack(rejected, admin.cookie)).status, 204);
+  assert.equal((await submit()).status, 409);
+  assert.equal((await request(assignedUrl + "/status", {
+    cookie: coupeLogin.cookie, method: "PATCH", body: { statut: "Implémentée" }
+  })).status, 200);
+  assert.equal((await submit()).status, 204);
+  assert.equal((await nextNotice(coutureLogin.cookie)).kind, "review_requested");
+  assert.equal((await evaluateAction(actionIds.Sécurisation, true)).status, 409);
+  for (const id of [actionIds.Palliative, actionIds.Corrective, duplicateId]) {
+    assert.equal((await evaluateAction(id, true)).status, 204);
+  }
+  assert.equal((await nextNotice(admin.cookie)).kind, "claim_closed");
 
   const finalState = await view(admin.cookie);
   assert.equal(finalState.recs.find((claim) => claim.id == claimId).statut, "Clôturée");
+  assert.equal((await reassign(claimId, coupeUser.id, adminId)).status, 409);
+  assert.equal((await request(`/api/reclamations/${claimId}/photos`, {
+    method: "POST", cookie: coutureLogin.cookie, body: { photos: [firstPhoto] }
+  })).status, 409);
+  assert.equal((await request(`/api/actions/${actionIds.Corrective}/audit`, {
+    method: "PUT", cookie: coutureLogin.cookie, body: { conf: "NOK", obs: "Modification interdite" }
+  })).status, 409);
+  assert.equal((await view(coutureLogin.cookie)).aud.find(audit => audit.aid === actionIds.Corrective).conf, "Conforme");
+  assert.equal((await request(`/api/reclamations/${claimId}/occurrences`, {
+    method: "POST", cookie: admin.cookie, body: { source: "Contrôle Coupe", quantite: 1, date_heure: new Date().toISOString() }
+  })).status, 409);
   assert.equal(finalState.act.find((action) => action.id == actionIds.Corrective).efficace, true);
   assert.equal((await request(assignedUrl, { cookie: admin.cookie, method: "DELETE" })).status, 409);
+  assert.equal((await request("/api/activity", { cookie: coupeLogin.cookie })).status, 403);
+  assert.equal((await request("/api/activity", { cookie: coutureLogin.cookie })).status, 403);
+  assert.equal((await request("/api/activity?from=invalide", { cookie: admin.cookie })).status, 400);
+  const coupeExport = body => request("/api/activity/pdf-export", { cookie: coupeLogin.cookie, method: "POST", body });
+  assert.equal((await coupeExport({ claimId: otherId })).status, 204);
+  assert.equal((await coupeExport({ claimId })).status, 404);
+  assert.equal((await coupeExport({ project: claimBody.projet })).status, 403);
+  assert.equal((await coupeExport({})).status, 403);
+  const ownedClaim = (await view(coupeLogin.cookie)).recs.find(row => row.id === otherId);
+  assert.equal(ownedClaim.emitter_name, "QC002");
+  assert.equal(ownedClaim.emitter_matricule, "QC002");
+  assert.equal((await request("/api/activity/pdf-export", {
+    cookie: admin.cookie, method: "POST", body: { claimId }
+  })).status, 204);
+  await pool.query(
+    "INSERT INTO activity_log (actor_name, actor_matricule, event_type) VALUES ('Historique technique', 'LEGACY', 'session.login')"
+  );
+  const journal = await request("/api/activity", { cookie: admin.cookie }).then(result => result.json());
+  assert.ok(!journal.entries.some(entry => entry.event_type === "session.login"));
+  assert.equal(Object.hasOwn(journal.types, "session.login"), false);
+  assert.equal((await request("/api/activity?type=session.login", { cookie: admin.cookie })).status, 400);
+  assert.equal(journal.entries[0].event_type, "export.pdf");
+  const creation = journal.entries.find(entry => entry.event_type === "claim.create" && entry.claim_id === claimId);
+  assert.equal(creation.actor_matricule, "QC001");
+  assert.equal(creation.actor_name, "QC001");
+  for (const event of ["claim.occurrence", "action.create", "action.edit", "action.delete", "action.status", "audit.update", "claim.close"]) {
+    assert.ok(journal.entries.some(entry => entry.event_type === event), event);
+  }
+  assert.ok(!journal.entries.some(entry => entry.subject === duplicateId && ["action.edit", "action.delete"].includes(entry.event_type)));
+  const filtered = await request("/api/activity?actor=QP001&type=action.status", { cookie: admin.cookie }).then(result => result.json());
+  assert.equal(filtered.entries.length, 3);
+  assert.ok(filtered.entries.every(entry => entry.actor_matricule === "QP001" && entry.event_type === "action.status"));
+  const context = Object.fromEntries(["projet","type_coiffe","version","ligne","equipe","code_defaut"].map(key => [key, claimBody[key]]));
+  const occurrencePath = "/api/reclamations/occurrence-count?" + new URLSearchParams(context);
+  const previewCount = async () => (await request(occurrencePath, { cookie: coutureLogin.cookie }).then(result => result.json())).count;
+  assert.equal(await previewCount(), 2);
+  const firstMatch = (await view(coutureLogin.cookie)).recs.find(row => row.id === claimId);
+  const secondMatch = (await view(otherCouture.cookie)).recs.find(row => row.id === otherId);
+  assert.deepEqual([firstMatch.occurrence_number, firstMatch.occurrence_total], [1, 2]);
+  assert.deepEqual([secondMatch.occurrence_number, secondMatch.occurrence_total], [2, 2]);
+  for (const difference of [
+    { projet: "Panda" }, { type_coiffe: "Dossier Arrière" }, { version: "Tissu Sport" },
+    { ligne: "CA/FSC/CAV" }, { equipe: "Équipe B" }, { code_defaut: "DM1" }
+  ]) {
+    const variant = await request("/api/reclamations", {
+      cookie: coutureLogin.cookie, method: "POST", body: { ...claimBody, ...difference }
+    });
+    assert.equal(variant.status, 201);
+  }
+  assert.equal(await previewCount(), 2);
+  const repeatedClaim = { ...claimBody, projet: "Panda", equipe: "Équipe B", criticite: "faible" };
+  async function createRepeat() {
+    const response = await request("/api/reclamations", { cookie: coutureLogin.cookie, method: "POST", body: repeatedClaim });
+    assert.equal(response.status, 201);
+    return (await response.json()).id;
+  }
+  const previousDay = await createRepeat();
+  await pool.query(`UPDATE reclamations SET date_emission =
+    ((date_emission AT TIME ZONE 'Africa/Tunis')::date::timestamp AT TIME ZONE 'Africa/Tunis') - INTERVAL '1 second'
+    WHERE id = $1`, [previousDay]);
+  const first = await createRepeat();
+  await pool.query("UPDATE reclamations SET statut = 'Clôturée' WHERE id = $1", [first]);
+  const second = await createRepeat();
+  const third = await createRepeat();
+  const nextAlert = async () => (await request("/api/critical-claim-alerts/next", { cookie: admin.cookie }).then(result => result.json())).alert;
+  assert.equal(await nextAlert(), null);
+  const [fourth, fifth] = await Promise.all([createRepeat(), createRepeat()]);
+  const scoped = (await view(admin.cookie)).recs;
+  assert.equal(scoped.find(claim => claim.id === first).criticite, "faible");
+  for (const id of [second, third, fourth, fifth]) {
+    assert.equal(scoped.find(claim => claim.id === id).criticite, "critique");
+  }
+  assert.equal(scoped.find(claim => claim.id === previousDay).criticite, "faible");
+  assert.equal((await request("/api/critical-claim-alerts/next", { cookie: coutureLogin.cookie })).status, 403);
+  const alert = await nextAlert();
+  assert.equal(alert.occurrence_count, 5);
+  const criticalInbox = await request("/api/critical-claim-alerts/next", { cookie: admin.cookie }).then(result => result.json());
+  assert.equal(criticalInbox.unread, 1);
+  assert.deepEqual(criticalInbox.alerts.map(item => item.id), [alert.id]);
+  assert.ok([fourth, fifth].includes(alert.claim_id));
+  assert.equal((await nextAlert()).id, alert.id);
+  assert.equal((await request("/api/critical-claim-alerts/" + alert.id + "/ack", { cookie: admin.cookie, method: "POST" })).status, 204);
+  await createRepeat();
+  assert.equal(await nextAlert(), null);
+
+  await pool.query("UPDATE users_roles SET role = 'emetteur' WHERE id = $1", [coutureUser.id]);
+  try {
+    const reportOccurrence = (id, source = "Couture") => request(`/api/reclamations/${id}/occurrences`, {
+      cookie: otherCouture.cookie, method: "POST", body: { source, quantite: 3, date_heure: new Date().toISOString() }
+    });
+    assert.equal((await reportOccurrence(otherId)).status, 201);
+    assert.notEqual((await view(admin.cookie)).recs.find(row => row.id === otherId).criticite, "critique");
+    const additions = await Promise.all([reportOccurrence(otherId), reportOccurrence(otherId)]);
+    assert.deepEqual(additions.map(item => item.status), [201, 201]);
+    assert.equal((await view(admin.cookie)).recs.find(row => row.id === otherId).criticite, "critique");
+    assert.equal((await reportOccurrence(otherId)).status, 201);
+    for (const recipient of [admin.cookie, coupeLogin.cookie]) {
+      const inbox = await request("/api/claim-notifications/next", { cookie: recipient }).then(response => response.json());
+      const receipts = inbox.notifications.filter(entry => entry.kind === "occurrence_added" && entry.claim_id === otherId);
+      assert.deepEqual(receipts.map(entry => entry.details.addedCount), [1, 2, 3, 4]);
+      assert.deepEqual(receipts.map(entry => entry.details.critical), [false, false, true, true]);
+      assert.deepEqual(receipts.map(entry => entry.details.becameCritical), [false, false, true, false]);
+    }
+    const firstOnAlreadyCritical = await request(`/api/reclamations/${second}/occurrences`, {
+      cookie: coutureLogin.cookie, method: "POST", body: { source: "Couture", quantite: 1, date_heure: new Date().toISOString() }
+    });
+    assert.equal(firstOnAlreadyCritical.status, 201);
+    const adminInbox = await request("/api/claim-notifications/next", { cookie: admin.cookie }).then(response => response.json());
+    const criticalReading = adminInbox.notifications.find(entry => entry.kind === "occurrence_added" && entry.claim_id === second);
+    assert.deepEqual([criticalReading.details.addedCount, criticalReading.details.critical, criticalReading.details.becameCritical], [1, true, false]);
+    assert.equal((await reportOccurrence(claimId)).status, 404);
+    assert.equal((await reportOccurrence(otherId, "Contrôle Coupe")).status, 403);
+  } finally {
+    await pool.query("UPDATE users_roles SET role = 'qualite_couture' WHERE id = $1", [coutureUser.id]);
+  }
 });
 
 test("account bootstrap, manual creation, lockout and password reset", async () => {
@@ -408,6 +568,7 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   const rootRenewedCookie = rootChange.headers.get("set-cookie").split(";")[0];
   assert.equal((await request("/api/state", { cookie: rootRenewedCookie })).status, 403);
   assert.equal((await request("/api/users", { cookie: rootRenewedCookie })).status, 200);
+  assert.equal((await request("/api/activity", { cookie: rootRenewedCookie })).status, 200);
   assert.equal((await request("/api/session", { cookie: root.cookie })).status, 401);
   await initialize();
   assert.equal((await login("5235", "5235")).response.status, 401);
@@ -427,12 +588,18 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   rhTokenExpired = true;
   const employee = { matricule: "E-TEST-01", nom_complet: "Nom envoyé par le formulaire" };
   const operator = await login("AD001", "AdminFixturePassword");
-  const catalogueDefect = { code: "TEST-Q", group: "Famille test", label: "Défaut test", reaction: "Isoler" };
+  const catalogueDefect = { code: "TEST-Q", group: "Matière", label: "Défaut test", reaction: "Isoler" };
   const emitter = await login("QC001", process.env.INITIAL_COUTURE_PASSWORD);
   const createDefect = roleCookie => request("/api/defects", { method: "POST", cookie: roleCookie, body: catalogueDefect });
   assert.equal((await createDefect(emitter.cookie)).status, 403);
   assert.equal((await createDefect(operator.cookie)).status, 201);
   assert.equal((await createDefect(cookie)).status, 409);
+  assert.equal((await request("/api/defects", {
+    method: "POST", cookie, body: { ...catalogueDefect, code: " test-q ", group: "Coupe" }
+  })).status, 409);
+  assert.equal((await request("/api/defects", {
+    method: "POST", cookie, body: { ...catalogueDefect, code: "TEST-INVALID", group: "Autre" }
+  })).status, 400);
   const claimInput = {
     projet: "P6 Forvia", type_coiffe: "Assise Avant", version: "Cuir Noir",
     ligne: "SA/FSB/DAV", equipe: "Équipe A", heure_detection: "10:30",
@@ -445,11 +612,13 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   const { id: newClaimId } = await newClaim.json();
   const defectPath = "/api/defects/" + catalogueDefect.code;
   assert.equal((await request(defectPath, {
-    method: "PATCH", cookie, body: { ...catalogueDefect, label: "Défaut modifié" }
+    method: "PATCH", cookie, body: { ...catalogueDefect, group: "Coupe", label: "Défaut modifié" }
   })).status, 204);
   const catalog = await request("/api/defects", { cookie: emitter.cookie }).then(result => result.json());
   assert.equal(catalog.defects.find(defect => defect.code === catalogueDefect.code).label, "Défaut modifié");
+  assert.equal(catalog.defects.find(defect => defect.code === catalogueDefect.code).group, "Coupe");
   assert.equal((await request(defectPath, { method: "DELETE", cookie: operator.cookie })).status, 204);
+  assert.equal((await createDefect(cookie)).status, 409);
   await initialize();
   assert.equal((await emit(claimInput)).status, 400);
   const history = await request("/api/state", { cookie: emitter.cookie }).then(result => result.json());
@@ -460,11 +629,12 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal(history.defectCatalog.defects.some(defect => defect.code === catalogueDefect.code), false);
   assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: { ...employee, role: "administrateur" } })).status, 403);
   assert.equal((await request("/api/users", { method: "POST", cookie, body: { ...employee, role: "emetteur" } })).status, 403);
-  const created = await request("/api/users", { method: "POST", cookie: operator.cookie, body: employee });
+  assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: employee })).status, 403);
+  const created = await request("/api/users", { method: "POST", cookie, body: employee });
   assert.equal(created.status, 201);
   const { user } = await created.json();
   assert.equal(user.role, "qualite_couture");
-  assert.equal((await request(`/api/users/${user.id}/role`, { method: "PATCH", cookie: operator.cookie, body: { role: "qualite_coupe" } })).status, 403);
+  assert.equal((await request(`/api/users/${user.id}/role`, { method: "PATCH", cookie: operator.cookie, body: { role: "qualite_coupe" } })).status, 200);
   assert.equal((await request(`/api/users/${user.id}/status`, { method: "PATCH", cookie: operator.cookie, body: { active: false } })).status, 403);
   assert.equal((await request(`/api/users/${user.id}/reset-password`, { method: "POST", cookie: operator.cookie })).status, 403);
   assert.equal(user.nom_complet, "Compte test RH");
@@ -537,4 +707,8 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal((await login(employee.matricule, "incorrect-password")).response.status, 401);
   assert.equal((await request(`/api/users/${user.id}/status`, { method: "PATCH", cookie, body: { active: true } })).status, 200);
   assert.equal((await login(employee.matricule, temporaryPassword)).response.status, 200);
+  const excluded = await pool.query(
+    "SELECT event_type FROM activity_log WHERE actor_matricule <> 'LEGACY' AND split_part(event_type, '.', 1) IN ('session','user','defect')"
+  );
+  assert.deepEqual(excluded.rows, []);
 });

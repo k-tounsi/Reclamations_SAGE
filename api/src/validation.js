@@ -43,14 +43,20 @@ function validatePhotos(photos) {
 const CRITICALITY_LEVELS = ["faible", "normale", "critique"];
 const isDefectCode = code => typeof code === "string" && /^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(code);
 
-function validateClaim(body, hasDefect = findDefect) {
+function validateClaimContext(body) {
   return Boolean(
     body &&
       isChoice(body.projet, PROJECTS) &&
       isChoice(body.type_coiffe, COVERS) &&
       isChoice(body.version, VERSIONS) &&
       isChoice(body.ligne, LINES) &&
-      isChoice(body.equipe, TEAMS) &&
+      isChoice(body.equipe, TEAMS)
+  );
+}
+
+function validateClaim(body, hasDefect = findDefect) {
+  return Boolean(
+    validateClaimContext(body) &&
       typeof body.heure_detection === "string" &&
       /^([01]\d|2[0-3]):[0-5]\d$/.test(body.heure_detection) &&
       Boolean(hasDefect(body.code_defaut)) &&
@@ -73,6 +79,7 @@ function parseDate(value) {
 }
 
 module.exports = {
+  validateClaimContext,
   isDefectCode,
   MAX_CLAIM_PHOTOS,
   validatePhotos,

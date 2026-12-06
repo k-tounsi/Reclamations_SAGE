@@ -26,7 +26,7 @@ function drawDefects(){
  </header>
  ${d?`<form class="g" id="defect-editor" onsubmit="saveCatalogDefect(event)">
   <label>Code<input name="code" value="${esc(d.code||"")}" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,19}" required ${editing?"readonly":""}></label>
-  <label>Famille<input name="group" value="${esc(d.group||"")}" maxlength="100" required></label>
+  <label>Famille<select name="group" required><option value="">Sélectionner une famille</option>${opts(["Matière","Coupe"],d.group)}</select></label>
   <label>Libellé<input name="label" value="${esc(d.label||"")}" maxlength="200" required></label>
   <label>Réaction<input name="reaction" value="${esc(d.reaction||"")}" maxlength="500"></label>
   <div class="claim-photo-controls"><button class="p" type="submit">Enregistrer</button>
@@ -50,10 +50,15 @@ async function saveCatalogDefect(event){
  const {submitter:button,currentTarget:form}=event;
  if(button.disabled)return;
  const code=catalogEditor.code;
+ const data=Object.fromEntries(new FormData(form));
+ if(!code){
+  data.code=data.code.trim().toUpperCase();
+  if(defectByCode(data.code))return notice("Ce code de défaut est déjà utilisé.",true);
+ }
  button.disabled=true;
  try{
   await api(code?`/api/defects/${encodeURIComponent(code)}`:"/api/defects",{
-   method:code?"PATCH":"POST",body:JSON.stringify(Object.fromEntries(new FormData(form)))
+   method:code?"PATCH":"POST",body:JSON.stringify(data)
   });
   catalogEditor=null;
   await loadDefects();

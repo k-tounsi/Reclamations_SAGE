@@ -105,10 +105,11 @@ function roleOptions(roles,selected){
  return roles.map(role=>`<option value="${role}" ${role===selected?"selected":""}>${accountRoles[role]}</option>`).join("");
 }
 function accountsView(){
- const roles=me.r==="super_admin"?[...qualityRoles,"administrateur","super_admin"]:qualityRoles;
+ const canCreate=me.r==="super_admin";
+ const roles=[...qualityRoles,"administrateur","super_admin"];
  return `<div class="account-metrics">
  ${[["total","Total des comptes","users"],["active","Comptes actifs","check"],["inactive","Comptes inactifs","clock"],["departments","Départements","building"]].map(([key,label,icon])=>`<div class="card account-metric" data-metric="${key}"><span class="account-metric-icon">${loginIcon(icon)}</span><div><span>${label}</span><strong id="account-metric-${key}">—</strong></div></div>`).join("")}
- </div><div class="account-columns"><section class="card account-card account-create-card">
+ </div><div class="account-columns ${canCreate?"":"account-columns-single"}">${canCreate?`<section class="card account-card account-create-card">
  <h2 class="account-card-title">${loginIcon("userPlus")}Créer un compte</h2>
  <div class="account-card-body">
  <form onsubmit="createAccount(event)">
@@ -128,7 +129,7 @@ function accountsView(){
  <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:"Matricule par défaut",required:false})}</div>
  </div>
  <div class="account-create-actions"><p class="mu">Modifiable. Un mot de passe personnalisé doit contenir au moins 8 caractères.</p><button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button></div>
- </form></div></section>
+ </form></div></section>`:""}
  <section class="card account-card account-list-card">
  <h2 class="account-card-title">${loginIcon("users")}Comptes existants <span id="account-count" role="status">Chargement…</span></h2>
  <div class="account-card-body">
@@ -182,7 +183,7 @@ function showAccounts(offset=0){
 }
 function accountSearchText(value){return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("fr")}
 function accountRow(user){
- const editableRole=me.r==="super_admin"&&(qualityRoles.includes(user.role)||["emetteur","manager"].includes(user.role));
+ const editableRole=isAdmin()&&(qualityRoles.includes(user.role)||["emetteur","manager"].includes(user.role));
  const id=esc(user.id);
  const canToggle=me.r==="super_admin"&&user.role!=="super_admin";
  return `<tr><td><strong>${esc(user.matricule)}</strong></td><td>${esc(user.nom_complet)}</td><td>${esc(user.departement||"—")}</td><td>${esc(user.poste||"—")}</td>

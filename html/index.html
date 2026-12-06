@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SAGE | Quality Control System</title><link rel="stylesheet" href="/quality.css"></head><body><div id="app"></div><script src="/api/assets/sweetalert2.js"></script><script src="/accounts.js"></script><script src="/defects.js"></script><script>
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SAGE | Quality Control System</title><link rel="stylesheet" href="/quality.css"></head><body><div id="app"></div><script src="/api/assets/sweetalert2.js"></script><script src="/accounts.js"></script><script src="/defects.js"></script><script src="/activity.js"></script><script src="/dashboard.js"></script><script src="/critical-alerts.js?v=2"></script><script>
 const PROJ=["P6 Forvia","CR3 AR Adient","Panda","J4U","SK316 / SK336"],COIF=["Assise Avant","Dossier Arrière","Appui-tête","Bourrelet latéral"],VERS=["Cuir Noir","Tissu Sport","Alcantara Gris","TEP Standard"],LIG=["SA/FSB/DAV","CA/FSC/CAV","SP/RSB/DAR","CP/RSC/CAR"],EQ=["Équipe A","Équipe B","Équipe C"],ST=["Planifiée","En cours","Implémentée"],AT=["Sécurisation","Palliative","Corrective"],SRC=["Couture","Contrôle Coupe","Autocontrôle Coupe"],ROLE={manager:"Manager Usine",couture:"Qualité Ligne Couture",coupe:"Qualité Coupe"},COL={"Couture":"var(--c1)","Contrôle Coupe":"var(--c2)","Autocontrôle Coupe":"var(--c3)"};
 let S={recs:[],occ:[],act:[],aud:[],defectCatalog:{reference:"SAGE-FOR-QUA-11",defects:[]}};
 let me=null,tab="dash",sel=null,dr=[],fp="",fl="";
@@ -15,10 +15,12 @@ function criticalityBadge(value){
  return `<span class="b criticality-${level}">${criticalityLabels[level]}</span>`;
 }
 const defectByCode=code=>S.defectCatalog.defects.find(defect=>defect.code===code);
-const defectKey=claim=>claim.code_defaut||S.defectCatalog.defects.find(defect=>defect.label===claim.categorie)?.code||claim.categorie;
 const defectDisplay=claim=>claim.code_defaut?`${claim.code_defaut} — ${claim.categorie}`:claim.categorie;
-const lvl=r=>S.recs.filter(x=>x.projet==r.projet&&x.type_coiffe==r.type_coiffe&&defectKey(x)===defectKey(r)&&Number(x.id)<=Number(r.id)).length;
 const badge=n=>n>=3?`<span class="b b3">Récidive critique (${n}e)</span>`:n==2?`<span class="b b2">Défaut récurrent (2e)</span>`:`<span class="b b1">1ère occurrence</span>`;
+function claimOccurrence(claim){
+ const number=claim.occurrence_number??1,total=claim.occurrence_total??number;
+ return badge(number)+(total>1?` <span class="claim-occurrence-total">${total} au total</span>`:"");
+}
 async function api(url,options={}){const headers={...(options.body?{"Content-Type":"application/json"}:{}),...options.headers};const response=await fetch(url,{credentials:"same-origin",...options,headers});if(response.status==204)return null;const body=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(body.error||"La requête a échoué.");error.status=response.status;error.retryAfter=body.retryAfter;error.code=body.code;throw error}return body}
 async function refresh(){S=await api("/api/state")}
 function clearClaims(){S={...S,recs:[],occ:[],act:[],aud:[]};sel=null}
@@ -36,19 +38,24 @@ const isAdmin=()=>["administrateur","super_admin"].includes(me?.r);
 const canEmit=()=>["couture","emetteur"].includes(me?.r);
 const canHandleClaims=()=>["coupe","administrateur"].includes(me?.r);
 const canExportClaims=()=>me?.r==="administrateur";
+const canExportClaim=claim=>canExportClaims()||(me?.r==="coupe"&&isClaimOwner(claim));
+const claimEmitter=claim=>claim.emitter_name?`${claim.emitter_name} (${claim.emitter_matricule})`:claim.detecte_par;
 const canViewClaims=(user=me)=>user?.r!=="super_admin";
 const homeTab=user=>canViewClaims(user)?"dash":"users";
 let accounts=[], accountPage=0;
 const headings={
  account:["Modifier mon compte","Changez le mot de passe de votre compte."],
+ activity:["Traçabilité","Consultez les opérations liées aux réclamations pour le contrôle d’audit."],
  defects:["Catalogue des défauts","Gérez les défauts proposés lors de la saisie d’une réclamation."],
  users:["Comptes employés","Recherchez un employé, attribuez un rôle ou gérez son accès."],
  dash:["Tableau de bord","Suivi des défauts signalés entre Couture et Coupe."],
- list:["Réclamations","Retrouvez un dossier par référence, projet ou défaut."],
+ list:["Réclamations","Retrouvez un dossier par référence, projet, défaut ou émetteur."],
  new:["Nouvelle réclamation","Déclarez un défaut à transmettre à l’atelier Coupe."],
  audit:["Audit terrain","Suivez les actions correctives mises en place et les constats terrain."]
 };
 const loginIcons={
+ panel:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',
+ bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>',
  expand:'<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/>',
  close:'<path d="m6 6 12 12M18 6 6 18"/>',
  download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -154,16 +161,42 @@ async function login(event){
 }
 async function out(){try{await api("/api/logout",{method:"POST"});me=null;clearClaims();render()}catch(error){failure(error)}}
 async function go(t){
- if(t==="defects"&&!isAdmin())return;
- if(!canViewClaims()&&t!=="users"&&t!=="account"&&t!=="defects")return;
+ if((t==="defects"||t==="activity")&&!isAdmin())return;
+ if(!canViewClaims()&&t!=="users"&&t!=="account"&&t!=="defects"&&t!=="activity")return;
  if(tab===t&&!sel)return;
  if(tab==="new"&&(dr.length||[...$("#new-claim").querySelectorAll("input,select,textarea")].some(field=>!field.readOnly&&(field.id==="f_heure"?field.value!==detectionTime:field.id==="f_criticite"?field.value!=="normale":field.value)))&&
  !await confirmAction("Quitter le formulaire et abandonner la saisie ?", "Quitter"))return;
+ if(t==="new"){
+  if(!canEmit()||Swal.isVisible())return;
+  const choice=await Swal.fire({
+   icon:"info",titleText:"Avez-vous déjà signalé ce problème ?",
+   width:"min(680px, calc(100vw - 24px))",customClass:{actions:"new-claim-prompt-actions"},
+   text:"Si vous avez déjà saisi une réclamation pour le même problème, ouvrez ce dossier et utilisez « Nouveau relevé » pour ajouter votre constat.",
+   confirmButtonText:"Saisir une nouvelle réclamation",
+   showDenyButton:true,denyButtonText:"Consulter mes réclamations",denyButtonColor:"#4b6258"
+  });
+  if(choice.isDenied)t="list";
+  else if(!choice.isConfirmed)return;
+ }
  if(t==="new"){
   try{S.defectCatalog=await api("/api/defects")}catch(error){failure(error);return}
  }
  if(t==="defects")catalogEditor=null;
  tab=t;sel=null;if(t==="new"){dr=[];detectionTime=now().slice(11,16)}render();$("#page-title")?.focus({preventScroll:true})}
+const sidebarPreference="quality-sidebar-compact";
+let sidebarCompact=false;
+try{sidebarCompact=localStorage.getItem(sidebarPreference)==="true"}catch{}
+
+function toggleSidebar(){
+ sidebarCompact=!sidebarCompact;
+ $(".workspace").dataset.menu=sidebarCompact?"compact":"expanded";
+ const button=$("#sidebar-toggle");
+ const label=sidebarCompact?"Agrandir le menu":"Réduire le menu";
+ button.setAttribute("aria-expanded",String(!sidebarCompact));
+ button.setAttribute("aria-label",label);
+ button.dataset.menuName=label;
+ try{localStorage.setItem(sidebarPreference,String(sidebarCompact))}catch{}
+}
 function render(){
  if(!me){
   renderLogin();
@@ -173,76 +206,77 @@ function render(){
   renderPasswordChange();
   return;
  }
- const T=[...(canViewClaims()?[["dash","Tableau de bord"],["list",canEmit()?"Mes réclamations":"Réclamations"],...(canEmit()?[["new","Nouvelle réclamation"]]:[]),["audit","Audit terrain"]]:[]),...(isAdmin()?[["users","Comptes employés"],["defects","Catalogue des défauts"]]:[]),["account","Modifier mon compte"]];
+ const T=[...(canViewClaims()?[["dash","Tableau de bord"],["list",canEmit()?"Mes réclamations":"Réclamations"],...(canEmit()?[["new","Nouvelle réclamation"]]:[]),["audit","Audit terrain"]]:[]),...(isAdmin()?[["users","Comptes employés"],["defects","Catalogue des défauts"],["activity","Traçabilité"]]:[]),["account","Modifier mon compte"]];
  const selected=S.recs.find(r=>r.id==sel);
  const [title,description]=tab==="list"&&canEmit()?["Mes réclamations","Consultez les réclamations que vous avez saisies."]:headings[tab];
  const initials=me.n.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase();
  const view=tab==="list"&&selected?"detail":tab;
  $("#app").innerHTML=`<a class="skip-link" href="#page-title">Aller au contenu</a>
- <div class="workspace" data-view="${view}">
+ <div class="workspace" data-view="${view}" data-menu="${sidebarCompact?"compact":"expanded"}">
  <header class="sidebar">
+ <div class="sidebar-heading">
  <div class="brand-lockup"><img class="sage-logo-small" src="/sage-logo.png" alt="SAGE"><span>${loginIcon("shield")} Réclamations qualité</span></div>
- <nav aria-label="Navigation principale">${T.map(([key,label])=>`<button class="${tab===key?"on":""}" ${tab===key?'aria-current="page"':""} onclick="go('${key}')">${loginIcon(pageIcons[key])}<span>${label}</span></button>`).join("")}</nav>
- <div class="profile"><div class="profile-identity"><span class="profile-avatar" aria-hidden="true">${esc(initials)}</span><div><strong>${esc(me.n)}</strong><small>${ROLE[me.r]}</small></div></div><button onclick="out()">${loginIcon("exit")} Déconnexion</button></div>
+ <button id="sidebar-toggle" type="button" aria-controls="sidebar-navigation" aria-expanded="${!sidebarCompact}" aria-label="${sidebarCompact?"Agrandir le menu":"Réduire le menu"}" data-menu-name="${sidebarCompact?"Agrandir le menu":"Réduire le menu"}" onclick="toggleSidebar()">${loginIcon("panel")}</button>
+ </div>
+ <nav id="sidebar-navigation" aria-label="Navigation principale">${T.map(([key,label])=>`<button type="button" class="${tab===key?"on":""}" aria-label="${esc(label)}" data-menu-name="${esc(label)}" ${tab===key?'aria-current="page"':""} onclick="go('${key}')">${loginIcon(pageIcons[key])}<span>${label}</span></button>`).join("")}</nav>
+ <div class="profile"><div class="profile-identity"><span class="profile-avatar" aria-hidden="true">${esc(initials)}</span><div><strong>${esc(me.n)}</strong><small>${ROLE[me.r]}</small></div></div><button type="button" aria-label="Déconnexion" data-menu-name="Déconnexion" onclick="out()">${loginIcon("exit")}<span>Déconnexion</span></button></div>
  </header>
  <main><header class="page-heading">
- <div class="page-identity"><span class="page-icon">${loginIcon(pageIcons[tab])}</span><div><h1 id="page-title" tabindex="-1">${selected?ref(selected):title}</h1><p class="mu">${selected?esc(defectDisplay(selected)):description}</p></div></div>
+ <div class="page-identity"><span class="page-icon">${loginIcon(pageIcons[tab])}</span><div><h1 id="page-title" tabindex="-1">${selected?ref(selected):title}</h1>${tab==="dash"?`<p class="dashboard-welcome">Bienvenue, <strong>${esc(me.n)}</strong></p>`:""}<p class="mu">${selected?esc(defectDisplay(selected)):description}</p></div></div>
+ <div class="page-heading-actions">
  ${tab==="dash"&&canEmit()?`<button class="p icon-button-label" onclick="go('new')">${loginIcon("declare")} Nouvelle réclamation</button>`:""}
+ ${mayReceiveNotifications()?`<button type="button" id="notifications-bell" class="notifications-bell" aria-label="Notifications" aria-haspopup="dialog" onclick="openNotificationInbox()">
+  ${loginIcon("bell")}<span id="notifications-unread" hidden></span>
+ </button>`:""}
+ </div>
  </header>
- ${tab==="dash"?dash():tab==="list"?(selected?detail(selected):list()):tab==="new"?form():tab==="users"?accountsView():tab==="defects"?defectsView():tab==="account"?accountSettingsView():audit()}
+ ${tab==="dash"?dash():tab==="list"?(selected?detail(selected):list()):tab==="new"?form():tab==="users"?accountsView():tab==="defects"?defectsView():tab==="activity"?activityView():tab==="account"?accountSettingsView():audit()}
  </main></div>`;
  if(tab==="list"&&!selected)filterList();
  if($("#a_r"))loadActionPilots();
   if(tab=="new")updPhoto();
   if(tab==="users")loadAccounts();
   if(tab==="defects")loadDefects();
+  if(tab==="activity")loadActivity($("#activity-form"));
+  void checkClaimNotifications();
   if(tab==="account")bindPasswordStrength();
 }
-const pageIcons={dash:"grid",list:"list",new:"declare",audit:"shield",defects:"warning",users:"users",account:"user"};
+const pageIcons={dash:"grid",list:"list",new:"declare",audit:"shield",activity:"clock",defects:"warning",users:"users",account:"user"};
 function sectionTitle(icon,title){
  return `<h2 class="section-title"><span>${loginIcon(icon)}</span>${title}</h2>`;
 }
+function claimStatusLabel(claim){
+ return claim.treatment_submitted_at?"En attente de validation":claim.statut;
+}
 function statusBadge(status){
- const style={"Nouvelle":"status-new","Prise en charge":"status-progress","Clôturée":"status-closed"}[status]||"";
+ const style={"Nouvelle":"status-new","Prise en charge":"status-progress","En attente de validation":"status-review","Clôturée":"status-closed"}[status]||"";
  return `<span class="b claim-status ${style}">${esc(status)}</span>`;
 }
 function emptyState(icon,title){
  return `<div class="empty empty-state">${loginIcon(icon)}<strong>${title}</strong></div>`;
 }
-function dash(){
- const R=S.recs,cl=R.filter(r=>r.statut=="Clôturée").length,crit=R.filter(r=>r.criticite==="critique").length;
- const pc={};R.forEach(r=>pc[r.categorie]=(pc[r.categorie]||0)+1);const P=Object.entries(pc).sort((a,b)=>b[1]-a[1]),tot=R.length;let cum=0;
- const pj={};R.forEach(r=>pj[r.projet]=(pj[r.projet]||0)+qty(r));const mx=Math.max(1,...Object.values(pj));
- const metrics=[["list","Réclamations",tot],["clock","Ouvertes",tot-cl],
-  ["check","Taux de résolution",`${tot?Math.round(cl/tot*100):0} %`],["warning","Réclamations critiques",crit]];
- return `<div class="g dashboard-metrics">${metrics.map(([icon,label,value])=>`<div class="card dashboard-metric" data-metric="${icon}"><span class="dashboard-metric-icon">${loginIcon(icon)}</span><div><div class="mu">${label}</div><div class="k">${value}</div></div></div>`).join("")}</div>
- ${canExportClaims()?`<section class="card dashboard-project-export">
-  ${sectionTitle("download","Extraction par projet")}
-  <form class="toolbar" onsubmit="event.preventDefault();exportClaimsPdf(null,this.elements.project.value)">
-   <label>Projet<select name="project" required><option value="">Sélectionner un projet</option>${opts(PROJ)}</select></label>
-   <button class="p icon-button-label" type="submit">${loginIcon("download")} Exporter le projet en PDF</button>
-  </form>
- </section>`:""}
- <div class="chart-grid"><div class="card">${sectionTitle("chart","Pareto des catégories de défaut")}${P.length?P.map(([c,n])=>{cum+=n;return `<div class="dash-bar"><span class="dash-bar-label">${esc(defectByCode(c)?`${c} — ${defectByCode(c).label}`:c)}</span><div class="dash-bar-track"><div class="bar" style="width:${n/P[0][1]*100}%"></div></div><span class="dash-bar-summary mu">${n} · cumul ${Math.round(cum/tot*100)} %</span></div>`}).join(""):emptyState("chart","Aucun défaut enregistré.")}</div>
- <div class="card">${sectionTitle("box","Pièces non conformes par projet")}${Object.keys(pj).length?Object.entries(pj).map(([p,n])=>`<div class="dash-bar"><span class="dash-bar-label">${esc(p)}</span><div class="dash-bar-track"><div class="bar" style="width:${n/mx*100}%;background:var(--c3)"></div></div><b class="dash-bar-summary">${n}</b></div>`).join(""):emptyState("box","Aucune pièce non conforme enregistrée.")}</div></div>`}
-const filters={query:"",project:"",status:"",order:"recent"};
+const filters={query:"",emitter:"",project:"",status:"",order:"recent"};
 function list(){
- return `${canExportClaims()?`<section class="card"><div class="toolbar" aria-label="Filtres des réclamations">
+ return `<section class="card"><div class="toolbar" aria-label="Filtres des réclamations">
+ <label class="search">Émetteur<input id="claim-emitter-search" type="search" placeholder="Nom ou matricule" value="${esc(filters.emitter)}" oninput="filterList()"></label>
+ ${canExportClaims()?`
  <label class="search">Rechercher<input id="q" type="search" placeholder="Ex. REC-0001, coupe irrégulière" value="${esc(filters.query)}" oninput="filterList()"></label>
  <label>Projet<select id="project" onchange="filterList()"><option value="">Tous les projets</option>${opts(PROJ,filters.project)}</select></label>
- <label>Statut<select id="status" onchange="filterList()"><option value="">Tous les statuts</option>${opts(["Nouvelle","Prise en charge","Clôturée"],filters.status)}</select></label>
+ <label>Statut<select id="status" onchange="filterList()"><option value="">Tous les statuts</option>${opts(["Nouvelle","Prise en charge","En attente de validation","Clôturée"],filters.status)}</select></label>
  <label>Tri<select id="order" onchange="filterList()"><option value="recent">Plus récentes</option><option value="old" ${filters.order==="old"?"selected":""}>Plus anciennes</option></select></label>
  <button onclick="resetFilters()">Réinitialiser</button>
- <button id="export-claims" class="p icon-button-label" onclick="exportClaimsPdf()">${loginIcon("download")} Exporter en PDF</button></div></section>`:""}
- <section class="card result-panel"><header class="section-heading">${sectionTitle("list","Dossiers")}<p id="result-count" class="count-label" role="status"></p></header><div class="sc table-frame" id="claim-results"></div></section>`;
+ <button id="export-claims" class="p icon-button-label" onclick="exportClaimsPdf()">${loginIcon("download")} Exporter en PDF</button>`:""}
+ </div></section>
+ <section class="card result-panel"><header class="section-heading">${sectionTitle("list","Dossiers")}<p id="result-count" class="count-label" role="status"></p></header><div class="sc table-frame" id="claim-results" tabindex="0" aria-label="Liste des réclamations"></div></section>`;
 }
 function resetFilters(){
- Object.assign(filters,{query:"",project:"",status:"",order:"recent"});
+ Object.assign(filters,{query:"",emitter:"",project:"",status:"",order:"recent"});
  render();
- $("#q").focus();
+ ($("#q")??$("#claim-emitter-search")).focus();
 }
 function searchText(value){return value.normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase()}
 function filterList(){
+ filters.emitter=$("#claim-emitter-search").value;
  if(canExportClaims())Object.assign(filters,{query:$("#q").value,project:$("#project").value,status:$("#status").value,order:$("#order").value});
  const rows=matchingClaims();
  const exportButton=$("#export-claims");
@@ -251,11 +285,17 @@ function filterList(){
  $("#claim-results").innerHTML=canHandleClaims()?groupedClaimRows(rows):claimRows(rows);
 }
 function matchingClaims(){
- if(!canExportClaims())return [...S.recs].sort((a,b)=>b.id-a.id);
- const query=searchText(filters.query.trim());
- return S.recs.filter(r=> (!filters.status||r.statut===filters.status)&&(!filters.project||r.projet===filters.project)&&
-  searchText([ref(r),r.projet,r.type_coiffe,defectDisplay(r),r.ligne].join(" ")).includes(query)
- ).sort((a,b)=>filters.order==="recent"?b.id-a.id:a.id-b.id);
+ const emitterTerms=searchText(filters.emitter.trim()).split(/\s+/);
+ const admin=canExportClaims(),query=searchText(filters.query.trim());
+ return S.recs.filter(r=>{
+  const emitter=searchText([r.emitter_name,r.emitter_matricule].filter(Boolean).join(" ")||r.detecte_par||"");
+  return emitterTerms.every(term=>emitter.includes(term))&&(!admin||
+   ((!filters.status||claimStatusLabel(r)===filters.status)&&(!filters.project||r.projet===filters.project)&&
+    searchText([ref(r),r.projet,r.type_coiffe,defectDisplay(r),r.ligne].join(" ")).includes(query)));
+ }).sort((a,b)=>{
+  const closedOrder=Number(a.statut==="Clôturée")-Number(b.statut==="Clôturée");
+  return closedOrder||(!admin||filters.order==="recent"?b.id-a.id:a.id-b.id);
+ });
 }
 function filteredClaimCount(count){return `${count} résultat${count===1?"":"s"} sur ${S.recs.length}`}
 function isClaimOwner(claim){
@@ -280,8 +320,13 @@ function groupedClaimRows(rows){
   ${claims.length?claimRows(claims):'<p class="mu">Aucune réclamation.</p>'}
  </section>`).join("");
 }
+function claimListTimestamp(label,value){
+ return value?`<time class="claim-list-time" datetime="${esc(value)}">${label} ${esc(fmt(value))}</time>`
+  : '<span class="claim-list-time">Réception non horodatée</span>';
+}
 function claimRows(rows){
- return rows.length?`<table class="reclamation-list"><tr class="table-head"><th>Réf.</th><th>Projet</th><th>Coiffe</th><th>Défaut</th><th>Qté</th><th>Criticité</th><th>Récidive</th><th>Statut</th>${canExportClaims()?"<th>Export</th>":""}</tr>${rows.map(r=>`<tr class="claim-list-row" onclick="openClaim('${r.id}')"><td data-label="Réf."><a class="claim-reference" href="#page-title" onclick="event.preventDefault()" aria-label="Consulter ${ref(r)}">${ref(r)}</a></td><td data-label="Projet">${esc(r.projet)}</td><td data-label="Coiffe">${esc(r.type_coiffe)}<br><span class="mu">${esc(r.ligne)}</span></td><td data-label="Défaut">${esc(defectDisplay(r))}</td><td data-label="Qté">${qty(r)}</td><td data-label="Criticité">${criticalityBadge(r.criticite)}</td><td data-label="Récidive">${badge(lvl(r))}</td><td data-label="Statut">${statusBadge(r.statut)}${r.statut==="Prise en charge"&&r.assignee_name?`<span class="claim-list-assignee">${esc(r.assignee_name)}</span>`:""}</td>${canExportClaims()?`<td data-label="Export"><button type="button" class="icon-button-label claim-export-row" aria-label="Exporter ${ref(r)} en PDF" onclick="event.stopPropagation();exportClaimsPdf('${r.id}')">${loginIcon("download")} PDF</button></td>`:""}</tr>`).join("")}</table>`:emptyState("list",S.recs.length?"Aucune réclamation ne correspond aux filtres.":"Aucune réclamation enregistrée.");
+ const showExport=canExportClaims()||rows.some(canExportClaim);
+ return rows.length?`<table class="reclamation-list"><tr class="table-head"><th>Réf.</th><th>Projet</th><th>Émetteur</th><th>Coiffe</th><th>Défaut</th><th>Qté</th><th>Criticité</th><th>Récidive</th><th>Statut</th>${showExport?"<th>Export</th>":""}</tr>${rows.map(r=>`<tr class="claim-list-row" onclick="openClaim('${r.id}')"><td data-label="Réf."><a class="claim-reference" href="#page-title" onclick="event.preventDefault()" aria-label="Consulter ${ref(r)}">${ref(r)}</a></td><td data-label="Projet">${esc(r.projet)}</td><td data-label="Émetteur">${esc(claimEmitter(r))}${r.date_emission?claimListTimestamp("Émis le",r.date_emission):""}</td><td data-label="Coiffe">${esc(r.type_coiffe)}<span class="claim-list-meta">${esc(r.ligne)}</span></td><td data-label="Défaut">${esc(defectDisplay(r))}</td><td data-label="Qté">${qty(r)}</td><td data-label="Criticité">${criticalityBadge(r.criticite)}</td><td data-label="Récidive">${claimOccurrence(r)}</td><td data-label="Statut">${statusBadge(claimStatusLabel(r))}${r.assignee_name?`<span class="claim-list-assignee">${esc(r.assignee_name)}</span>${claimListTimestamp("Reçu le",r.received_at)}`:""}</td>${showExport?`<td data-label="Export">${canExportClaim(r)?`<button type="button" class="icon-button-label claim-export-row" aria-label="Exporter ${ref(r)} en PDF" onclick="event.stopPropagation();exportClaimsPdf('${r.id}')">${loginIcon("download")} PDF</button>`:""}</td>`:""}</tr>`).join("")}</table>`:emptyState("list",S.recs.length?"Aucune réclamation ne correspond aux filtres.":"Aucune réclamation enregistrée.");
 }
 function pdfTable(columns,rows){
  if(!rows.length)return "<p>—</p>";
@@ -301,14 +346,17 @@ function exportClaimPhotos(claim){
  </section>`;
 }
 function exportClaimDossier(claim,subheading,filterSummary){
+ const status=claim.statut==="Prise en charge"&&claim.assignee_name
+  ? `Prise en charge par ${claim.assignee_name}`
+  : claimStatusLabel(claim);
  const facts=[
-  ["Projet",claim.projet],["Statut",claim.statut],["Criticité",criticalityLabels[claim.criticite]??"Normale"],
+  ["Projet",claim.projet],["Statut",status],["Criticité",criticalityLabels[claim.criticite]??"Normale"],
   ["Émise le",fmt(claim.date_emission)],["Coiffe",claim.type_coiffe],["Version",claim.version],
-  ["Ligne",claim.ligne],["Équipe",claim.equipe],["Détecté par",claim.detecte_par],
+  ["Ligne",claim.ligne],["Équipe",claim.equipe],["Émetteur",claimEmitter(claim)],
   ["Heure de détection",claim.heure_detection],["Famille du défaut",claim.type_defaut],["Défaut",defectDisplay(claim)],
-  ["Quantité initiale",claim.quantite_initiale],["Total des pièces non conformes",qty(claim)]
+  ["Quantité initiale",claim.quantite_initiale],["Total des pièces non conformes",qty(claim)],
+  ["Occurrence",`N° ${claim.occurrence_number??1} sur ${claim.occurrence_total??1}`]
  ];
- if(claim.assignee_name)facts.push(["Responsable",claim.assignee_name]);
  const occurrences=S.occ.filter(row=>row.rid==claim.id).map(row=>[fmt(row.t),row.src,row.q]);
  const actions=S.act.filter(row=>row.rid==claim.id).map(row=>[row.type,row.desc,row.resp,fmt(row.t),row.statut]);
  return `<table class="pdf-page-layout" role="presentation"><thead><tr><td></td></tr></thead><tfoot><tr><td></td></tr></tfoot>
@@ -321,10 +369,13 @@ function exportClaimDossier(claim,subheading,filterSummary){
  <h2>Actions de traitement</h2>${pdfTable(["Type","Description","Pilote","Mise en place","Statut"],actions)}
  </td></tr></tbody></table>`;
 }
+let pdfRefreshing=false;
 async function exportClaimsPdf(claimId=null,project=null){
- if(!canExportClaims()||$("#claims-pdf"))return;
+ if(pdfRefreshing||$("#claims-pdf"))return;
+ pdfRefreshing=true;
+ try{await refresh()}catch(error){failure(error);return}finally{pdfRefreshing=false}
  const claim=claimId==null?null:S.recs.find(row=>String(row.id)===String(claimId));
- if(claimId!=null&&!claim)return;
+ if(claimId!=null?!claim||!canExportClaim(claim):!canExportClaims())return;
  if(project!==null&&!PROJ.includes(project))return;
  const rows=claim?[claim]:project===null?matchingClaims():S.recs.filter(row=>row.projet===project).sort((a,b)=>a.id-b.id);
  if(!rows.length){
@@ -334,7 +385,7 @@ async function exportClaimsPdf(claimId=null,project=null){
  const report=document.createElement("section");
  report.id="claims-pdf";
  const printedAt=fmt(new Date());
- const filterSummary=!claim&&project===null?[filters.query,filters.project,filters.status].filter(Boolean).join(" · "):"";
+ const filterSummary=!claim&&project===null?[filters.query,filters.emitter,filters.project,filters.status].filter(Boolean).join(" · "):"";
  report.innerHTML=rows.map((row,index)=>{
   const subheading=claim?printedAt:`${project??"Réclamations qualité"} · ${index+1}/${rows.length} · ${printedAt}`;
   return exportClaimDossier(row,subheading,index===0?filterSummary:"");
@@ -345,6 +396,13 @@ async function exportClaimsPdf(claimId=null,project=null){
  }catch{
   report.remove();
   notice("Une photo n’a pas pu être chargée. Réessayez l’export.",true);
+  return;
+ }
+ try{
+  await api("/api/activity/pdf-export",{method:"POST",body:JSON.stringify({claimId:claim?.id??null,project})});
+ }catch(error){
+  report.remove();
+  failure(error);
   return;
  }
  document.body.classList.add("printing-claims");
@@ -368,21 +426,34 @@ function form(){
  <label>Pièces non conformes<input required id="f_qte" type="number" min="1" step="1"></label></div>
  <p id="defect-reaction" class="defect-reaction" aria-live="polite" hidden></p><p id="recid" role="status"></p></section>
  <section class="card form-section"><header class="section-heading">${sectionTitle("camera","Photo et commentaires")}<span class="count-label">Facultatif</span></header>
- <label>Photos du défaut (${MAX_CLAIM_PHOTOS} maximum)<input id="photo-input" type="file" accept="image/*" multiple onchange="addDraftPhotos(this)"></label>
+ <label>Photos du défaut (${MAX_CLAIM_PHOTOS} maximum)<input class="claim-file-input" id="photo-input" type="file" accept="image/*" multiple onchange="addDraftPhotos(this)"></label>
  <p class="mu">Cliquez sur une image pour placer un repère.</p>
  <div id="ph" class="claim-photo-gallery"></div>
  <label>Commentaires<textarea id="f_com" rows="3" placeholder="Numéro de matelas, lot ou impact au montage"></textarea></label></section>
  <div class="card form-actions"><button class="p icon-button-label" type="submit">${loginIcon("declare")} Émettre la réclamation</button></div></form>`;
 }
-function prev(){
+let recurrenceRequest;
+async function prev(){
+ recurrenceRequest?.abort();
  const value=id=>$("#f_"+id).value;
  const defect=defectByCode(value("code"));
- const reaction=$("#defect-reaction"), recurrence=$("#recid");
+ const reaction=$("#defect-reaction"),recurrence=$("#recid");
  reaction.hidden=!defect?.reaction;
  reaction.textContent=defect?.reaction?`Réaction du référentiel : ${defect.reaction}`:"";
- if(!value("projet")||!value("tc")||!defect){recurrence.innerHTML="";return}
- const count=S.recs.filter(row=>row.projet===value("projet")&&row.type_coiffe===value("tc")&&defectKey(row)===defect.code).length;
- recurrence.innerHTML="Récidive du défaut : "+badge(count+1);
+ const context={projet:value("projet"),type_coiffe:value("tc"),version:value("version"),
+  ligne:value("ligne"),equipe:value("equipe"),code_defaut:value("code")};
+ recurrence.textContent="";
+ if(!defect||Object.values(context).some(value=>!value))return;
+ const request=new AbortController();
+ recurrenceRequest=request;
+ recurrence.textContent="Calcul des occurrences…";
+ try{
+  const {count}=await api(`/api/reclamations/occurrence-count?${new URLSearchParams(context)}`,{signal:request.signal});
+  if(request.signal.aborted||!recurrence.isConnected)return;
+  recurrence.innerHTML=`Occurrence à la création : ${badge(count+1)}`;
+ }catch{
+  if(!request.signal.aborted&&recurrence.isConnected)recurrence.textContent="Nombre d’occurrences indisponible.";
+ }
 }
 const MAX_CLAIM_PHOTOS=3;
 async function encodePhoto(file){
@@ -450,7 +521,6 @@ function updPhoto(){
    <img src="${photo.photo_url}" alt="Photo ${index+1}">${photoMarks(photo.annotations_json)}
   </div>
   <div class="claim-photo-controls">
-   <button type="button" onclick="dr[${index}].annotations_json.pop();updPhoto()" ${photo.annotations_json.length?"":"disabled"}>Retirer le dernier repère</button>
    <button type="button" onclick="dr.splice(${index},1);updPhoto()">Retirer la photo</button>
   </div>
  </div>`).join("");
@@ -488,7 +558,7 @@ async function submitNew(event){event.preventDefault();const button=event.submit
  try{const r=await api("/api/reclamations",{method:"POST",body:JSON.stringify({...f,photos:dr,commentaires:g("com")})});await refresh();sel=r.id;tab="list";dr=[];render();notice("Réclamation émise.")}catch(error){failure(error)}finally{button.disabled=false;input.disabled=false}}
 function chart(r){
  const occurrences=S.occ.filter(row=>row.rid==r.id);
- const actions=S.act.filter(row=>row.rid==r.id);
+ const actions=S.act.filter(row=>row.rid==r.id).sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));
  const times=[...occurrences,...actions].map(row=>Date.parse(row.t));
  if(!times.length)return '<p class="empty">Aucun relevé ni aucune action à afficher.</p>';
 
@@ -546,22 +616,24 @@ function chart(r){
  }).join("");
 
  const groups=[];
- for(const action of [...actions].sort((a,b)=>Date.parse(a.t)-Date.parse(b.t))){
+ for(const [index,action] of actions.entries()){
   const position=x(Date.parse(action.t)),group=groups.at(-1);
-  if(group&&position-group.position<29)group.actions.push(action);
-  else groups.push({position,actions:[action]});
+  const entry={action,number:index+1};
+  if(group&&position-group.position<46)group.entries.push(entry);
+  else groups.push({position,entries:[entry]});
  }
  const milestones=groups.map(group=>{
-  const label=group.actions.map(action=>`${action.type} · ${fmt(action.t)} · ${action.desc}`).join("\n");
-  const chip=group.actions.length===1?group.actions[0].type[0]:group.actions.length;
+  const label=group.entries.map(({action,number})=>`${number}. ${action.type} · ${fmt(action.t)} · ${action.desc}`).join("\n");
+  const firstNumber=group.entries[0].number,lastNumber=group.entries.at(-1).number;
+  const chip=firstNumber===lastNumber?String(firstNumber):`${firstNumber}–${lastNumber}`;
+  const chipWidth=Math.max(24,chip.length*6+10);
   return `<g class="chart-milestone" tabindex="0" role="img" aria-label="${esc(label)}">
-   <title>${esc(label)}</title><line x1="${group.position}" x2="${group.position}" y1="181" y2="194"/>
-   <rect x="${group.position-12}" y="195" width="24" height="24" rx="7"/>
+   <title>${esc(label)}</title><line x1="${group.position}" x2="${group.position}" y1="172" y2="194"/>
+   <rect x="${group.position-chipWidth/2}" y="195" width="${chipWidth}" height="24" rx="7"/>
    <text x="${group.position}" y="211" text-anchor="middle">${esc(chip)}</text>
   </g>`;
  }).join("");
  const sources=SRC.filter(source=>occurrences.some(row=>row.src===source));
- const legend=AT.filter(type=>actions.some(action=>action.type===type));
  return `<figure class="claim-chart">
   <figcaption class="claim-chart-caption"><span>Pièces non conformes</span><span>${esc(range)}</span></figcaption>
   <div class="sc claim-chart-scroll" tabindex="0" aria-label="Chronologie des occurrences et des actions">
@@ -570,19 +642,26 @@ function chart(r){
     ${timeline}${grid}${bars}
     <text class="chart-tick chart-track-label" x="${left-11}" y="209" text-anchor="end">Actions</text>
     ${milestones}
-    ${actions.length?"":`<text class="chart-tick" x="${(left+right)/2}" y="209" text-anchor="middle">Aucune action planifiée</text>`}
+   ${actions.length?"":`<text class="chart-tick" x="${(left+right)/2}" y="209" text-anchor="middle">Aucune action de traitement</text>`}
    </svg>
   </div>
   <div class="claim-chart-legend">
    ${sources.map(source=>`<span><i style="--legend-color:${COL[source]}" aria-hidden="true"></i>${source}</span>`).join("")}
-   ${legend.map(type=>`<span><b aria-hidden="true">${type[0]}</b>${type}</span>`).join("")}
   </div>
+  ${actions.length?`<section class="claim-chart-actions" aria-label="Détail des actions de traitement">
+   <h3>Actions sur la chronologie</h3>
+   <ol>${actions.map((action,index)=>`<li>
+    <span class="claim-chart-action-number" aria-hidden="true">${index+1}</span>
+    <div><strong>${esc(action.type)}</strong><p>${esc(action.desc)}</p><small>${esc(fmt(action.t))} · ${esc(action.resp||"Pilote non renseigné")}</small></div>
+    ${actionStatus(action,false)}
+   </li>`).join("")}</ol>
+  </section>`:""}
  </figure>`;
 }
 function claimPhoto(r){
  const photos=r.photos??(r.photo_url?[r]:[]);
- const upload=canEmit()&&photos.length<MAX_CLAIM_PHOTOS
-  ? `<label class="claim-photo-upload">Ajouter des photos<input type="file" accept="image/*" multiple onchange="addClaimPhotos(this,${r.id},${photos.length})"></label>` : "";
+ const upload=r.statut!=="Clôturée"&&canEmit()&&photos.length<MAX_CLAIM_PHOTOS
+  ? `<label class="claim-photo-upload">Ajouter des photos<input class="claim-file-input" type="file" accept="image/*" multiple onchange="addClaimPhotos(this,${r.id},${photos.length})"></label>` : "";
  if(!photos.length)return upload;
  return `<div class="claim-photo">
  <div class="claim-photo-gallery">
@@ -639,17 +718,21 @@ function openClaim(id){
 function detail(r){
  const O=S.occ.filter(o=>o.rid==r.id).sort((a,b)=>a.t<b.t?-1:1),A=S.act.filter(a=>a.rid==r.id).sort((a,b)=>a.t<b.t?-1:1),cu=me.r==="couture",cp=canHandleClaims();
  const canProcess=me.r==="administrateur"||(cp&&isClaimOwner(r));
+ const underReview=Boolean(r.treatment_submitted_at);
+ const canSubmit=isClaimOwner(r)&&r.statut==="Prise en charge"&&!underReview&&A.length>0&&A.every(action=>action.statut==="Implémentée");
  return `<div class="claim-detail-actions"><button class="icon-button-label" onclick="sel=null;render();$('#page-title').focus()">${loginIcon("back")} Toutes les réclamations</button>
- ${canExportClaims()?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(r.statut)} ${criticalityBadge(r.criticite)} ${badge(lvl(r))}</div></header>
- <dl class="g claim-facts">${[["Coiffe et version",`${r.type_coiffe} · ${r.version}`],["Ligne et équipe",`${r.ligne} · ${r.equipe}`],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.defect_reaction?`<p class="defect-reaction">Réaction du référentiel : ${esc(r.defect_reaction)}</p>`:""}${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
+ ${canExportClaim(r)?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(claimStatusLabel(r))} <span id="claim-detail-criticality">${criticalityBadge(r.criticite)}</span> ${claimOccurrence(r)}</div></header>
+ <dl class="g claim-facts">${[["Coiffe et version",`${r.type_coiffe} · ${r.version}`],["Ligne et équipe",`${r.ligne} · ${r.equipe}`],["Émetteur",claimEmitter(r)],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.defect_reaction?`<p class="defect-reaction">Réaction du référentiel : ${esc(r.defect_reaction)}</p>`:""}${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
  ${r.assignee_name?`<p>Responsable de la prise en charge <strong>${esc(r.assignee_name)}</strong></p>`:""}
- ${cp&&!r.assigned&&r.statut!=="Clôturée"?`<p>${me.r==="administrateur"
-  ? `<button class="p" onclick="assignClaim(${r.id},this)">Affecter la réclamation</button>`
+ ${r.statut!=="Clôturée"&&(me.r==="administrateur"||(cp&&!r.assigned))?`<p>${me.r==="administrateur"
+  ? `<button class="p" onclick="assignClaim('${r.id}',this)">${r.assigned?"Réaffecter la réclamation":"Affecter la réclamation"}</button>`
   : `<button class="p" onclick="take(${r.id})">Prendre en charge</button>`}</p>`:""}</div>
- <div class="card">${sectionTitle("chart","Courbe des occurrences et actions")}${chart(r)}<div class="sc"><table><tr><th>Date / heure</th><th>Source</th><th>Qté</th></tr>${O.map(o=>`<tr><td>${fmt(o.t)}</td><td style="color:${COL[o.src]}">${o.src}</td><td>${o.q}</td></tr>`).join("")}</table></div>
- ${r.statut!="Clôturée"&&(cu||canProcess)?`<section class="subform"><h3>Nouveau relevé</h3><div class="g"><label>Source<select id="o_s">${opts(cu?["Couture"]:["Contrôle Coupe","Autocontrôle Coupe"])}</select></label><label>Quantité<input id="o_q" type="number" min="0"></label><label>Date / heure<input id="o_t" type="datetime-local" value="${now()}"></label></div><p><button onclick="addOcc(${r.id})">Ajouter le relevé</button></p></section>`:""}</div>
- <div class="card">${sectionTitle("shield","Actions de traitement")}${A.length?`<div class="sc"><table><tr><th>Type</th><th>Description</th><th>Pilote</th><th>Mise en place</th><th>Statut</th><th>Efficacité</th>${canProcess?"<th>Gestion</th>":""}</tr>${A.map(a=>{return `<tr><td>${a.type}</td><td>${esc(a.desc)}</td><td>${esc(a.resp)}</td><td>${fmt(a.t)}</td><td>${actionStatus(a,r.statut!=="Clôturée"&&(canProcess||(cp&&isActionPilot(a))))}</td><td>${a.type!="Corrective"?"—":a.efficace?"Jugée efficace":a.statut=="Implémentée"?(cu?`<button class="ok" onclick="judge('${a.id}')">Juger efficace</button>`:"En cours d’évaluation"):"—"}</td>${canProcess?`<td>${plannedActionControls(a,r)}</td>`:""}</tr>`}).join("")}</table></div>`:emptyState("shield","Aucune action planifiée.")}
- ${canProcess&&r.statut=="Prise en charge"?`<section class="subform" id="action-form"><h3 id="action-form-title">Planifier une action</h3><div class="g"><label>Type<select id="a_ty">${opts(AT)}</select></label><div class="action-pilot-picker" id="action-pilot-picker" onfocusout="actionPilotFocusOut(event)" onkeydown="actionPilotKey(event)">
+ <div class="card">${sectionTitle("chart","Cycle de vie de la réclamation")}${chart(r)}<div class="sc"><table><tr><th>Date / heure</th><th>Source</th><th>Qté</th></tr>${O.map(o=>`<tr><td>${fmt(o.t)}</td><td style="color:${COL[o.src]}">${o.src}</td><td>${o.q}</td></tr>`).join("")}</table></div>
+ ${r.statut!="Clôturée"&&(canEmit()||canProcess)?`<section class="subform"><h3>Nouveau relevé</h3><div class="g"><label>Source<select id="o_s">${opts(canEmit()?["Couture"]:["Contrôle Coupe","Autocontrôle Coupe"])}</select></label><label>Quantité<input id="o_q" type="number" min="0"></label><label>Date / heure<input id="o_t" type="datetime-local" value="${now()}"></label></div><p><button onclick="addOcc(${r.id})">Ajouter le relevé</button></p></section>`:""}</div>
+ <div class="card">${sectionTitle("shield","Actions de traitement")}${A.length?`<div class="sc"><table><tr><th>Type</th><th>Description</th><th>Pilote</th><th>Mise en place</th><th>Statut</th><th>Efficacité</th>${canProcess?"<th>Gestion</th>":""}</tr>${A.map(a=>{return `<tr><td>${a.type}</td><td>${esc(a.desc)}</td><td>${esc(a.resp)}</td><td>${fmt(a.t)}</td><td>${actionStatus(a,!underReview&&r.statut!=="Clôturée"&&(canProcess||(cp&&isActionPilot(a))))}</td><td>${actionEvaluation(a,underReview&&canEmit())}</td>${canProcess?`<td>${plannedActionControls(a,r)}</td>`:""}</tr>`}).join("")}</table></div>`:emptyState("shield","Aucune action planifiée.")}
+ ${canSubmit?`<p><button type="button" class="p" onclick="submitTreatment('${r.id}',this)">Confirmer le traitement et envoyer à l’émetteur</button></p>`:""}
+ ${underReview?`<p class="defect-reaction">Traitement envoyé à l’émetteur pour évaluation.</p>`:""}
+ ${canProcess&&!underReview&&r.statut=="Prise en charge"?`<section class="subform" id="action-form"><h3 id="action-form-title">Planifier une action</h3><div class="g"><label>Type<select id="a_ty">${opts(AT)}</select></label><div class="action-pilot-picker" id="action-pilot-picker" onfocusout="actionPilotFocusOut(event)" onkeydown="actionPilotKey(event)">
   <span id="action-pilot-label" class="action-pilot-label">Pilote</span>
   <input type="hidden" id="a_r" value="${esc(me.id)}">
   <button type="button" class="action-pilot-trigger" id="action-pilot-trigger" aria-expanded="false" aria-controls="action-pilot-menu" aria-labelledby="action-pilot-label action-pilot-value" onclick="toggleActionPilots()"><span id="action-pilot-value">${esc(me.n)} (${esc(me.m)}) · Moi-même</span><span aria-hidden="true">⌄</span></button>
@@ -660,6 +743,9 @@ function detail(r){
   </div>
  </div><label>Date / heure<input id="a_t" type="datetime-local" value="${now()}"></label></div><label>Description<textarea id="a_d" rows="2"></textarea></label><p><button class="p" id="action-form-submit" onclick="addAct(${r.id},this)">Ajouter l’action</button> <button type="button" id="action-form-cancel" hidden onclick="render()">Annuler</button></p></section>`:""}</div>`}
 async function assignClaim(id,button){
+ const claim=S.recs.find(row=>String(row.id)===id);
+ if(!claim||claim.statut==="Clôturée"||button.disabled)return;
+ const previousAssigneeId=claim.owner_id??undefined;
  button.disabled=true;
  try{
   const {users}=await api("/api/users");
@@ -668,15 +754,15 @@ async function assignClaim(id,button){
    if(user.role==="qualite_coupe"&&user.active)recipients.set(String(user.id),`${user.nom_complet} (${user.matricule})`);
   }
   const choice=await Swal.fire({
-   titleText:`Affecter la réclamation ${ref({id})}`,
-   input:"select",inputLabel:"Responsable de la prise en charge",inputOptions:recipients,inputValue:String(me.id),
+   titleText:`${previousAssigneeId?"Réaffecter":"Affecter"} la réclamation ${ref({id})}`,
+   input:"select",inputLabel:"Responsable de la prise en charge",inputOptions:recipients,inputValue:previousAssigneeId&&recipients.has(previousAssigneeId)?previousAssigneeId:String(me.id),
    showCancelButton:true,confirmButtonText:"Confirmer l’affectation",cancelButtonText:"Annuler"
   });
-  if(!choice.isConfirmed)return;
-  await api(`/api/reclamations/${id}/accept`,{method:"POST",body:JSON.stringify({assigneeId:choice.value})});
+  if(!choice.isConfirmed||choice.value===previousAssigneeId)return;
+  await api(`/api/reclamations/${id}/accept`,{method:"POST",body:JSON.stringify({assigneeId:choice.value,previousAssigneeId})});
   await refresh();
   render();
-  notice("Réclamation affectée.");
+  notice(previousAssigneeId?"Réclamation réaffectée.":"Réclamation affectée.");
  }catch(error){failure(error)}finally{button.disabled=false}
 }
 async function take(id){if(!await confirmAction("Êtes-vous sûr de vouloir prendre en charge cette réclamation ?", "Prendre en charge"))return;try{await api(`/api/reclamations/${id}/accept`,{method:"POST"});await refresh();render();notice("Réclamation prise en charge.")}catch(error){failure(error)}}
@@ -754,7 +840,7 @@ function filterActionPilots(){
  status.textContent=matches.length?"":"Aucun pilote ne correspond à la recherche.";
 }
 function plannedActionControls(action,claim){
- if(claim.statut==="Clôturée")return "";
+ if(action.statut!=="Planifiée"||claim.statut==="Clôturée"||claim.treatment_submitted_at)return "";
  return `<div class="planned-action-controls">
   <button type="button" onclick="editPlannedAction('${action.id}')">Modifier</button>
   <button type="button" onclick="deletePlannedAction('${action.id}',this)">Supprimer</button>
@@ -843,11 +929,43 @@ async function setSt(id,select){
   failure(error);
  }finally{select.disabled=false}
 }
-async function judge(id){if(!await confirmAction("Valider cette action corrective comme efficace ?", "Valider"))return;try{await api(`/api/actions/${id}/evaluate`,{method:"POST"});await refresh();render();notice(S.recs.find(claim=>claim.id==sel)?.statut==="Clôturée"?"Réclamation clôturée.":"Action corrective jugée efficace.")}catch(error){failure(error)}}
+function actionEvaluation(action,canReview){
+ if(action.efficace)return "Jugée efficace";
+ if(action.statut!=="Implémentée")return "—";
+ if(!canReview)return "À évaluer";
+ return `<div class="planned-action-controls">
+  <button type="button" class="ok" onclick="judge('${action.id}',true,this)">Efficace</button>
+  <button type="button" onclick="judge('${action.id}',false,this)">Non efficace</button>
+ </div>`;
+}
+async function submitTreatment(id,button){
+ if(button.disabled)return;
+ button.disabled=true;
+ try{
+  if(!await confirmAction("Confirmer le traitement et envoyer les actions à l’émetteur pour évaluation ?","Envoyer"))return;
+  await api(`/api/reclamations/${id}/submit-treatment`,{method:"POST"});
+  await refresh();
+  render();
+  notice("Traitement envoyé à l’émetteur.");
+ }catch(error){failure(error)}finally{button.disabled=false}
+}
+async function judge(id,effective,button){
+ if(button.disabled)return;
+ button.disabled=true;
+ try{
+  const prompt=effective?"Confirmer que cette action est efficace ?":"Renvoyer cette action au responsable pour la reprendre ?";
+  if(!await confirmAction(prompt,effective?"Valider":"Renvoyer"))return;
+  await api(`/api/actions/${id}/evaluate`,{method:"POST",body:JSON.stringify({effective})});
+  await refresh();
+  render();
+  const closed=S.recs.find(claim=>claim.id==sel)?.statut==="Clôturée";
+  notice(closed?"Réclamation clôturée.":effective?"Action jugée efficace.":"Action renvoyée au responsable.");
+ }catch(error){failure(error)}finally{button.disabled=false}
+}
 function audit(){
  const rows=S.act.filter(a=>a.type=="Corrective"&&a.statut=="Implémentée").map(a=>({a,r:S.recs.find(r=>r.id==a.rid)})).filter(x=>x.r&&(!fp||x.r.projet==fp)&&(!fl||x.r.ligne==fl));
  return `<div class="card audit-panel">${sectionTitle("shield","Constats d’audit")}<div class="toolbar audit-toolbar np"><label>Projet<select onchange="fp=this.value;render()"><option value="">Tous</option>${opts(PROJ,fp)}</select></label><label>Ligne<select onchange="fl=this.value;render()"><option value="">Toutes</option>${opts(LIG,fl)}</select></label><button onclick="print()">Imprimer / PDF</button></div>
- ${rows.length?`<div class="sc table-frame"><table><tr><th>Réf. & projet</th><th>Coiffe & ligne</th><th>Action corrective implémentée</th><th>Efficacité</th><th>Constat audit</th></tr>${rows.map(({a,r})=>{const c=S.aud.find(x=>x.aid==a.id)||{};return `<tr><td>${ref(r)}<br>${esc(r.projet)}</td><td>${esc(r.type_coiffe)}<br>${esc(r.ligne)}</td><td>${esc(a.desc)}<br><span class="mu">${esc(a.resp)} · ${fmt(a.t)}</span></td><td>${a.efficace?"Jugée efficace":"En cours d’évaluation"}</td><td>${me.r=="couture"?`<div class="audit-edit"><select aria-label="Conformité pour ${ref(r)}" onchange="aud('${a.id}','conf',this.value,this)"><option value="">—</option>${opts(["Conforme","NOK"],c.conf)}</select><input aria-label="Observations pour ${ref(r)}" placeholder="Observations" value="${esc(c.obs||"")}" onchange="aud('${a.id}','obs',this.value,this)"></div><span class="print-value">${esc(c.conf||'—')} ${esc(c.obs||'')}</span>`:`${esc(c.conf||"—")} ${esc(c.obs||"")}`}</td></tr>`}).join("")}</table></div>`:emptyState("shield","Aucune action corrective implémentée pour ces filtres.")}</div>`}
+ ${rows.length?`<div class="sc table-frame"><table><tr><th>Réf. & projet</th><th>Coiffe & ligne</th><th>Action corrective implémentée</th><th>Efficacité</th><th>Constat audit</th></tr>${rows.map(({a,r})=>{const c=S.aud.find(x=>x.aid==a.id)||{};return `<tr><td>${ref(r)}<br>${esc(r.projet)}</td><td>${esc(r.type_coiffe)}<br>${esc(r.ligne)}</td><td>${esc(a.desc)}<br><span class="mu">${esc(a.resp)} · ${fmt(a.t)}</span></td><td>${a.efficace?"Jugée efficace":"En cours d’évaluation"}</td><td>${me.r==="couture"&&r.statut!=="Clôturée"?`<div class="audit-edit"><select aria-label="Conformité pour ${ref(r)}" onchange="aud('${a.id}','conf',this.value,this)"><option value="">—</option>${opts(["Conforme","NOK"],c.conf)}</select><input aria-label="Observations pour ${ref(r)}" placeholder="Observations" value="${esc(c.obs||"")}" onchange="aud('${a.id}','obs',this.value,this)"></div><span class="print-value">${esc(c.conf||'—')} ${esc(c.obs||'')}</span>`:`${esc(c.conf||"—")} ${esc(c.obs||"")}`}</td></tr>`}).join("")}</table></div>`:emptyState("shield","Aucune action corrective implémentée pour ces filtres.")}</div>`}
 let auditQueue=Promise.resolve();
 function aud(id,key,value,field){
  auditQueue=auditQueue.then(async()=>{

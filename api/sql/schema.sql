@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS reclamations (
 
 ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS code_defaut TEXT;
 ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS pris_en_charge_par BIGINT REFERENCES users_roles(id);
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS pris_en_charge_le TIMESTAMPTZ;
 
 UPDATE reclamations
 SET ligne = production.code
@@ -142,3 +143,52 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_reclamation_time
 CREATE INDEX IF NOT EXISTS idx_actions_reclamation
     ON actions_capa (reclamation_id, type_action);
 CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON user_sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+    id BIGSERIAL PRIMARY KEY,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    actor_name TEXT NOT NULL,
+    actor_matricule TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    claim_id BIGINT,
+    subject TEXT,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_log_time ON activity_log (occurred_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_log_claim_assignment ON activity_log (claim_id, occurred_at DESC, id DESC)
+    WHERE event_type IN ('claim.accept', 'claim.assign', 'claim.reassign');
+CREATE TABLE IF NOT EXISTS critical_claim_alerts (
+    id BIGSERIAL PRIMARY KEY,
+    claim_id BIGINT NOT NULL REFERENCES reclamations(id),
+    local_day DATE NOT NULL,
+    match_key JSONB NOT NULL,
+    occurrence_count INTEGER NOT NULL CHECK (occurrence_count >= 4),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (local_day, match_key)
+);
+
+CREATE TABLE IF NOT EXISTS critical_claim_alert_receipts (
+    alert_id BIGINT NOT NULL REFERENCES critical_claim_alerts(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users_roles(id) ON DELETE CASCADE,
+    acknowledged_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (alert_id, user_id)
+);
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS treatment_submitted_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS claim_notifications (
+    id BIGSERIAL PRIMARY KEY,
+    recipient_id BIGINT NOT NULL REFERENCES users_roles(id),
+    claim_id BIGINT NOT NULL REFERENCES reclamations(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    action_description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    seen_at TIMESTAMPTZ
+);
+ALTER TABLE claim_notifications ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE claim_notifications DROP CONSTRAINT IF EXISTS claim_notifications_kind_check;
+ALTER TABLE claim_notifications ADD CONSTRAINT claim_notifications_kind_check
+    CHECK (kind IN ('review_requested', 'action_rejected', 'claim_closed', 'claim_assigned', 'occurrence_added'));
+
+CREATE INDEX IF NOT EXISTS idx_claim_notifications_unseen
+    ON claim_notifications (recipient_id, id) WHERE seen_at IS NULL;

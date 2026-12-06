@@ -16,6 +16,7 @@ const {
   isText,
   parseDate,
   validateClaim,
+  validateClaimContext,
   validatePhotos,
   MAX_CLAIM_PHOTOS
 } = require("./validation");
@@ -126,6 +127,14 @@ async function transaction(callback) {
   }
 }
 
+async function recordActivity(client, user, type, { claimId = null, subject = null, details = {} } = {}) {
+  await client.query(
+    `INSERT INTO activity_log (actor_name, actor_matricule, event_type, claim_id, subject, details)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [user.nom_complet, user.matricule, type, claimId, subject, JSON.stringify(details)]
+  );
+}
+
 async function loadSchema() {
   const schema = await fs.readFile(path.join(__dirname, "..", "sql", "schema.sql"), "utf8");
   await pool.query(schema);
@@ -187,22 +196,41 @@ async function readDefectCatalog() {
   return { reference: defectCatalog.reference, defects: rows };
 }
 
+const claimDefectKey = `COALESCE(r.code_defaut,
+  (SELECT d.code FROM defect_catalog d WHERE d."group" = r.type_defaut AND d.label = r.categorie
+   ORDER BY d.code LIMIT 1), 'legacy:' || r.type_defaut || ':' || r.categorie)`;
+
 async function queryState(user) {
   const scope = claimScope(user);
   const visibleIds = `SELECT id FROM reclamations WHERE ${scope}`;
   const owner = [user.id];
   const [claims, occurrences, actions, audits, catalog] = await Promise.all([
     pool.query(
-      `SELECT id, projet, type_coiffe, version, ligne, equipe, detecte_par,
+      `WITH recurrence AS (
+         SELECT id, (ROW_NUMBER() OVER (occurrence_group ORDER BY id))::int AS occurrence_number,
+                (COUNT(*) OVER occurrence_group)::int AS occurrence_total
+         FROM reclamations r
+         WINDOW occurrence_group AS (PARTITION BY projet, type_coiffe, version, ligne, equipe, ${claimDefectKey})
+       )
+       SELECT r.id, projet, type_coiffe, version, ligne, equipe, detecte_par,
+              emitter.nom_complet AS emitter_name, emitter.matricule AS emitter_matricule,
+              occurrence_number, occurrence_total,
               to_char(heure_detection, 'HH24:MI') AS heure_detection,
               date_emission, type_defaut, categorie, code_defaut, quantite_initiale, criticite, defect_reaction,
-              r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut,
+              r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut, treatment_submitted_at,
               pris_en_charge_par IS NOT NULL AS assigned, pris_en_charge_par AS owner_id,
               (SELECT nom_complet FROM users_roles WHERE id = r.pris_en_charge_par) AS assignee_name,
+              CASE WHEN r.pris_en_charge_par IS NOT NULL THEN COALESCE(r.pris_en_charge_le, (
+                SELECT occurred_at FROM activity_log
+                WHERE claim_id = r.id AND event_type IN ('claim.accept', 'claim.assign', 'claim.reassign')
+                ORDER BY occurred_at DESC, id DESC LIMIT 1
+              )) END AS received_at,
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'position', p.position, 'annotations_json', p.annotations_json
               ) ORDER BY p.position) FROM reclamation_photos p WHERE p.reclamation_id = r.id), '[]') AS photos
-       FROM reclamations r WHERE ${scope} ORDER BY id`, owner
+       FROM reclamations r JOIN recurrence USING (id)
+       JOIN users_roles emitter ON emitter.id = r.created_by
+       WHERE ${scope} ORDER BY r.id`, owner
     ),
     pool.query(
       `SELECT reclamation_id AS rid, date_heure AS t, source AS src, quantite AS q
@@ -394,7 +422,7 @@ app.get("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request,
   response.json({ users: result.rows });
 });
 
-app.get("/api/users/rh/:matricule", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+app.get("/api/users/rh/:matricule", authenticate, requireRole("super_admin"), async (request, response) => {
   response.set("Cache-Control", "no-store");
   const matricule = request.params.matricule.trim().toUpperCase();
   if (!validMatricule(matricule)) throw httpError(400, "Saisissez un matricule valide.");
@@ -402,7 +430,7 @@ app.get("/api/users/rh/:matricule", authenticate, requireRole(...ADMIN_ROLES), a
   response.json({ employee });
 });
 
-app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+app.post("/api/users", authenticate, requireRole("super_admin"), async (request, response) => {
   const { role = "qualite_couture", temporaryPassword } = request.body || {};
   const matricule = typeof request.body?.matricule === "string" ? request.body.matricule.trim().toUpperCase() : "";
   if (!validMatricule(matricule)) throw httpError(400, "Saisissez un matricule valide.");
@@ -421,7 +449,7 @@ app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request
   response.status(201).json({ user: result.rows[0] });
 });
 
-app.patch("/api/users/:id/role", authenticate, requireRole("super_admin"), async (request, response) => {
+app.patch("/api/users/:id/role", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { role } = request.body || {};
   if (!QUALITY_ROLES.includes(role)) throw httpError(403, "Sélectionnez un rôle métier.");
   if (!/^\d{1,18}$/.test(request.params.id)) throw httpError(400, "Identifiant de compte invalide.");
@@ -519,11 +547,12 @@ app.patch("/api/defects/:code", authenticate, requireRole(...ADMIN_ROLES), saveD
 async function saveDefect(request, response) {
   const { code: newCode, group, label, reaction = "" } = request.body || {};
   const code = request.params.code ?? (typeof newCode === "string" ? newCode.trim().toUpperCase() : "");
-  if (!isDefectCode(code) || !isText(group, 100) || !isText(label, 200) ||
+  if (!isChoice(group, ["Matière", "Coupe"])) throw httpError(400, "Sélectionnez la famille Matière ou Coupe.");
+  if (!isDefectCode(code) || !isText(label, 200) ||
       typeof reaction !== "string" || reaction.length > 500) {
-    throw httpError(400, "Vérifiez le code, la famille, le libellé et la réaction du défaut.");
+    throw httpError(400, "Vérifiez le code, le libellé et la réaction du défaut.");
   }
-  const values = [code, group.trim(), label.trim(), reaction.trim()];
+  const values = [code, group, label.trim(), reaction.trim()];
   if (request.params.code) {
     const result = await pool.query(
       'UPDATE defect_catalog SET "group" = $2, label = $3, reaction = $4 WHERE code = $1 AND active', values
@@ -539,7 +568,8 @@ async function saveDefect(request, response) {
 }
 
 app.delete("/api/defects/:code", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
-  const result = await pool.query("UPDATE defect_catalog SET active = FALSE WHERE code = $1 AND active", [request.params.code]);
+  const result = await pool.query(
+    "UPDATE defect_catalog SET active = FALSE WHERE code = $1 AND active", [request.params.code]);
   if (!result.rowCount) throw httpError(404, "Défaut introuvable.");
   response.status(204).end();
 });
@@ -550,6 +580,76 @@ app.get("/api/state", authenticate, requireRole(...CLAIM_VIEW_ROLES), async (req
   } catch (error) {
     next(error);
   }
+});
+
+async function applyDailyCriticality(client, claimId, claim, user) {
+  const context = [claim.projet, claim.type_coiffe, claim.version, claim.ligne, claim.equipe, claim.code_defaut];
+  const { rows: [{ day }] } = await client.query(
+    "SELECT (date_emission AT TIME ZONE 'Africa/Tunis')::date::text AS day FROM reclamations WHERE id = $1", [claimId]
+  );
+  const key = JSON.stringify(context);
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [JSON.stringify([day, ...context])]);
+
+  const { rows: [{ count }] } = await client.query(
+    `SELECT COUNT(*)::int AS count FROM reclamations r
+     WHERE (projet, type_coiffe, version, ligne, equipe) = ($1,$2,$3,$4,$5)
+       AND ${claimDefectKey} = $6
+       AND date_emission >= ($7::date::timestamp AT TIME ZONE 'Africa/Tunis')
+       AND date_emission < (($7::date + 1)::timestamp AT TIME ZONE 'Africa/Tunis')`, [...context, day]
+  );
+  if (count < 4) return;
+
+  const changed = await client.query(
+    `UPDATE reclamations r SET criticite = 'critique'
+     WHERE (projet, type_coiffe, version, ligne, equipe) = ($1,$2,$3,$4,$5)
+       AND ${claimDefectKey} = $6 AND criticite <> 'critique' AND statut <> 'Clôturée'
+       AND date_emission >= ($7::date::timestamp AT TIME ZONE 'Africa/Tunis')
+       AND date_emission < (($7::date + 1)::timestamp AT TIME ZONE 'Africa/Tunis')
+     RETURNING r.id`, [...context, day]
+  );
+  await client.query(
+    `INSERT INTO critical_claim_alerts (claim_id, local_day, match_key, occurrence_count)
+     VALUES ($1,$2,$3,$4) ON CONFLICT (local_day, match_key) DO UPDATE
+     SET occurrence_count = EXCLUDED.occurrence_count`, [claimId, day, key, count]
+  );
+  if (changed.rowCount) await recordActivity(client, user, "claim.auto_critical", {
+    claimId, details: { Occurrences: count, "Dossiers passés en critique": changed.rowCount }
+  });
+}
+
+app.get("/api/critical-claim-alerts/next", authenticate, requireRole("administrateur"), async (request, response) => {
+  const { rows: alerts } = await pool.query(
+    `SELECT a.id, a.claim_id, a.local_day::text, a.occurrence_count, r.projet, r.categorie, r.code_defaut,
+            (COUNT(*) OVER ())::int AS unread_count
+     FROM critical_claim_alerts a JOIN reclamations r ON r.id = a.claim_id
+     WHERE NOT EXISTS (SELECT 1 FROM critical_claim_alert_receipts ar WHERE ar.alert_id = a.id AND ar.user_id = $1)
+     ORDER BY a.id LIMIT 50`, [request.user.id]
+  );
+  response.set("Cache-Control", "no-store").json({ alert: alerts[0] ?? null, alerts, unread: alerts[0]?.unread_count ?? 0 });
+});
+
+app.post("/api/critical-claim-alerts/:id/ack", authenticate, requireRole("administrateur"), async (request, response) => {
+  const { id } = request.params;
+  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Alerte introuvable.");
+  await pool.query(
+    `INSERT INTO critical_claim_alert_receipts (alert_id, user_id)
+     SELECT id, $2 FROM critical_claim_alerts WHERE id = $1 ON CONFLICT DO NOTHING`, [id, request.user.id]
+  );
+  response.status(204).end();
+});
+
+app.get("/api/reclamations/occurrence-count", authenticate, requireRole("qualite_couture", "emetteur"), async (request, response) => {
+  const context = request.query;
+  if (!validateClaimContext(context) || !isDefectCode(context.code_defaut)) {
+    throw httpError(400, "Contexte de réclamation invalide.");
+  }
+  const { projet, type_coiffe, version, ligne, equipe, code_defaut } = context;
+  const { rows: [result] } = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM reclamations r
+     WHERE (projet, type_coiffe, version, ligne, equipe) = ($1,$2,$3,$4,$5)
+       AND ${claimDefectKey} = $6`, [projet, type_coiffe, version, ligne, equipe, code_defaut]
+  );
+  response.set("Cache-Control", "no-store").json(result);
 });
 
 app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emetteur"), parsePhotoJson, async (request, response, next) => {
@@ -595,6 +695,8 @@ app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emet
       );
       const photos = claim.photos ?? (claim.photo_url ? [claim] : []);
       await insertClaimPhotos(client, row.id, photos);
+      await recordActivity(client, request.user, "claim.create", { claimId: row.id, details: { Projet: claim.projet, Défaut: defect.code, Photos: photos.length } });
+      await applyDailyCriticality(client, row.id, claim, request.user);
       return row;
     });
     response.status(201).json({ id: result.id, date_emission: result.date_emission });
@@ -610,15 +712,17 @@ app.post("/api/reclamations/:id/photos", authenticate, requireRole("qualite_cout
     if (!/^\d{1,18}$/.test(id)) throw httpError(404, "Réclamation introuvable.");
     if (!validatePhotos(photos) || !photos.length) throw httpError(400, "Les photos sont invalides.");
     await transaction(async client => {
-      const { rowCount } = await client.query(
-        "SELECT id FROM reclamations WHERE id = $1 AND created_by = $2 FOR UPDATE", [id, request.user.id]
+      const { rows: [claim] } = await client.query(
+        "SELECT statut FROM reclamations WHERE id = $1 AND created_by = $2 FOR UPDATE", [id, request.user.id]
       );
-      if (!rowCount) throw httpError(404, "Réclamation introuvable.");
+      if (!claim) throw httpError(404, "Réclamation introuvable.");
+      if (claim.statut === "Clôturée") throw httpError(409, "Cette réclamation est clôturée et en lecture seule.");
       const { rows: [last] } = await client.query(
         "SELECT COALESCE(MAX(position), 0) AS position FROM reclamation_photos WHERE reclamation_id = $1", [id]
       );
       if (last.position + photos.length > MAX_CLAIM_PHOTOS) throw httpError(400, `Une réclamation peut contenir jusqu’à ${MAX_CLAIM_PHOTOS} photos.`);
       await insertClaimPhotos(client, id, photos, last.position);
+      await recordActivity(client, request.user, "claim.photos", { claimId: id, details: { Photos: photos.length } });
     });
     response.status(204).end();
   } catch (error) {
@@ -632,29 +736,43 @@ app.post(
   requireRole(...CUTTING_ROLES),
   async (request, response, next) => {
     try {
-      const { assigneeId } = request.body || {};
-      if (assigneeId !== undefined) {
+      const { assigneeId, previousAssigneeId } = request.body || {};
+      const { id } = request.params;
+      if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Réclamation introuvable.");
+      if (assigneeId !== undefined || previousAssigneeId !== undefined) {
         if (request.user.role !== "administrateur") throw httpError(403, "Seul un administrateur peut affecter cette réclamation.");
-        if (typeof assigneeId !== "string" || !/^[1-9]\d{0,17}$/.test(assigneeId)) {
+        if (typeof assigneeId !== "string" || !/^[1-9]\d{0,17}$/.test(assigneeId) ||
+            (previousAssigneeId !== undefined && (typeof previousAssigneeId !== "string" || !/^[1-9]\d{0,17}$/.test(previousAssigneeId)))) {
           throw httpError(400, "Sélectionnez un destinataire valide.");
         }
       }
       await transaction(async client => {
-        const recipient = assigneeId ?? request.user.id;
-        if (String(recipient) !== String(request.user.id)) {
-          const eligible = await client.query(
-            "SELECT id FROM users_roles WHERE id = $1 AND role = 'qualite_coupe' AND active FOR SHARE",
-            [recipient]
-          );
-          if (!eligible.rowCount) throw httpError(400, "Sélectionnez un compte Qualité Coupe actif.");
-        }
-        const result = await client.query(
-          `UPDATE reclamations SET statut = 'Prise en charge', pris_en_charge_par = $2
-           WHERE id = $1 AND pris_en_charge_par IS NULL
-             AND statut IN ('Nouvelle', 'Prise en charge') RETURNING id`,
-          [request.params.id, recipient]
+        const { rows: [claim] } = await client.query(
+          "SELECT statut, pris_en_charge_par FROM reclamations WHERE id = $1 FOR UPDATE", [id]
         );
-        if (!result.rowCount) throw httpError(409, "Cette réclamation n’est plus disponible.");
+        if (!claim) throw httpError(404, "Réclamation introuvable.");
+        const current = claim.pris_en_charge_par;
+        if (claim.statut === "Clôturée" || current !== (previousAssigneeId ?? null)) {
+          throw httpError(409, "Cette réclamation n’est plus disponible pour cette affectation.");
+        }
+        const recipient = assigneeId ?? request.user.id;
+        if (recipient === current) return;
+        const delegated = recipient !== request.user.id;
+        const owner = delegated
+          ? (await client.query(
+            "SELECT matricule, nom_complet FROM users_roles WHERE id = $1 AND role = 'qualite_coupe' AND active FOR SHARE",
+            [recipient]
+          )).rows[0]
+          : request.user;
+        if (!owner) throw httpError(400, "Sélectionnez un compte Qualité Coupe actif.");
+        await client.query(
+          "UPDATE reclamations SET statut = 'Prise en charge', pris_en_charge_par = $2, pris_en_charge_le = clock_timestamp() WHERE id = $1",
+          [id, recipient]
+        );
+        if (delegated) await notifyClaim(client, recipient, id, "claim_assigned");
+        await recordActivity(client, request.user, current ? "claim.reassign" : delegated ? "claim.assign" : "claim.accept", {
+          claimId: id, details: { Responsable: `${owner.nom_complet} (${owner.matricule})` }
+        });
       });
       response.status(204).end();
     } catch (error) {
@@ -666,31 +784,52 @@ app.post(
 app.post(
   "/api/reclamations/:id/occurrences",
   authenticate,
-  requireRole("qualite_couture", ...CUTTING_ROLES),
+  requireRole("qualite_couture", "emetteur", ...CUTTING_ROLES),
   async (request, response, next) => {
     try {
       const { source, quantite, date_heure: dateValue } = request.body || {};
       const date = parseDate(dateValue);
       const authorizedSource =
-        (request.user.role === "qualite_couture" && source === "Couture") ||
+        (["qualite_couture", "emetteur"].includes(request.user.role) && source === "Couture") ||
         (CUTTING_ROLES.includes(request.user.role) && ["Contrôle Coupe", "Autocontrôle Coupe"].includes(source));
       if (!authorizedSource) throw httpError(403, "Cette source de relevé n’est pas autorisée pour votre profil.");
       if (!Number.isSafeInteger(quantite) || quantite < 0 || quantite > 2_147_483_647 || !date) {
         throw httpError(400, "Quantité et date/heure valides requises.");
       }
       const inserted = await transaction(async (client) => {
-        const claim = await client.query(
-          "SELECT statut, created_by, pris_en_charge_par FROM reclamations WHERE id = $1 FOR UPDATE",
+        const { rows: [claim] } = await client.query(
+          "SELECT statut, created_by, pris_en_charge_par, criticite FROM reclamations WHERE id = $1 FOR UPDATE",
           [request.params.id]
         );
-        if (!claim.rowCount) throw httpError(404, "Réclamation introuvable.");
-        ensureClaimAccess(request.user, claim.rows[0]);
-        if (claim.rows[0].statut === "Clôturée") throw httpError(409, "La réclamation est clôturée.");
-        return client.query(
+        if (!claim) throw httpError(404, "Réclamation introuvable.");
+        ensureClaimAccess(request.user, claim);
+        if (claim.statut === "Clôturée") throw httpError(409, "La réclamation est clôturée.");
+        const added = await client.query(
           `INSERT INTO occurrences_log (reclamation_id, date_heure, source, quantite, created_by)
            VALUES ($1, $2, $3, $4, $5) RETURNING id`,
           [request.params.id, date, source, quantite, request.user.id]
         );
+        await recordActivity(client, request.user, "claim.occurrence", { claimId: request.params.id, subject: added.rows[0].id, details: { Source: source, Quantité: quantite, Relevé: date.toISOString() } });
+        // Creation always inserts the initial reading in the same transaction as its claim.
+        const { rows: [{ count: addedCount }] } = await client.query(
+          "SELECT GREATEST(COUNT(*) - 1, 0)::int AS count FROM occurrences_log WHERE reclamation_id = $1",
+          [request.params.id]
+        );
+        const becameCritical = addedCount >= 3 && claim.criticite !== "critique";
+        if (becameCritical) {
+          await client.query("UPDATE reclamations SET criticite = 'critique' WHERE id = $1", [request.params.id]);
+          await recordActivity(client, request.user, "claim.auto_critical", {
+            claimId: request.params.id, details: { Motif: "Seuil de trois nouveaux relevés", "Relevés ajoutés": addedCount }
+          });
+        }
+        const details = { addedCount, source, quantity: quantite, becameCritical, critical: becameCritical || claim.criticite === "critique" };
+        await client.query(
+          `INSERT INTO claim_notifications (recipient_id, claim_id, kind, details)
+           SELECT id, $1::bigint, 'occurrence_added', $2::jsonb FROM users_roles
+           WHERE active AND (role = 'administrateur' OR id = $3)`,
+          [request.params.id, JSON.stringify(details), claim.pris_en_charge_par]
+        );
+        return added;
       });
       response.status(201).json({ id: inserted.rows[0].id });
     } catch (error) {
@@ -731,7 +870,7 @@ app.post(
       }
       const inserted = await transaction(async (client) => {
         const claim = await client.query(
-          "SELECT statut, created_by, pris_en_charge_par FROM reclamations WHERE id = $1 FOR UPDATE",
+          "SELECT statut, created_by, pris_en_charge_par, treatment_submitted_at FROM reclamations WHERE id = $1 FOR UPDATE",
           [request.params.id]
         );
         if (!claim.rowCount) throw httpError(404, "Réclamation introuvable.");
@@ -739,12 +878,15 @@ app.post(
         if (claim.rows[0].statut !== "Prise en charge") {
           throw httpError(409, "La réclamation doit d’abord être prise en charge.");
         }
+        if (claim.rows[0].treatment_submitted_at) throw httpError(409, "La réclamation est en attente de validation.");
         const pilot = await resolveActionPilot(client, piloteId);
-        return client.query(
+        const added = await client.query(
           `INSERT INTO actions_capa (reclamation_id, type_action, description, responsable, responsable_id, date_mise_en_place, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
           [request.params.id, type, description.trim(), `${pilot.nom_complet} (${pilot.matricule})`, pilot.id, date, request.user.id]
         );
+        await recordActivity(client, request.user, "action.create", { claimId: request.params.id, subject: added.rows[0].id, details: { Type: type, Pilote: pilot.matricule } });
+        return added;
       });
       response.status(201).json({ id: inserted.rows[0].id });
     } catch (error) {
@@ -754,17 +896,10 @@ app.post(
 );
 
 async function lockManagedAction(client, id, user) {
-  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Action introuvable.");
-  const { rows: [action] } = await client.query(
-    `SELECT a.statut, a.responsable_id, a.responsable, a.type_action, a.description, a.date_mise_en_place,
-            r.statut AS claim_status, r.created_by, r.pris_en_charge_par
-     FROM actions_capa a JOIN reclamations r ON r.id = a.reclamation_id
-     WHERE a.id = $1 FOR UPDATE OF a, r`, [id]
-  );
-  if (!action) throw httpError(404, "Action introuvable.");
-  ensureClaimAccess(user, action);
-  if (action.claim_status === "Clôturée") {
-    throw httpError(409, "Cette réclamation est clôturée.");
+  const { action, claim } = await lockActionAndClaim(client, id);
+  ensureClaimAccess(user, claim);
+  if (action.statut !== "Planifiée" || claim.statut === "Clôturée" || claim.treatment_submitted_at) {
+    throw httpError(409, "Seule une action planifiée sur une réclamation ouverte peut être modifiée ou supprimée.");
   }
   return action;
 }
@@ -786,17 +921,14 @@ app.patch("/api/actions/:id", authenticate, requireRole(...CUTTING_ROLES), async
       pilotId = pilot.id;
       pilotName = `${pilot.nom_complet} (${pilot.matricule})`;
     }
-    const changed = action.type_action !== type || action.description !== description.trim() ||
-      action.date_mise_en_place.getTime() !== date.getTime();
     await client.query(
       `UPDATE actions_capa SET type_action = $2, description = $3, responsable = $4,
-         responsable_id = $5, date_mise_en_place = $6, statut = $7,
-         efficace = CASE WHEN $8 THEN FALSE ELSE efficace END WHERE id = $1`,
-      [id, type, description.trim(), pilotName, pilotId, date, changed ? "Planifiée" : action.statut, changed]
+         responsable_id = $5, date_mise_en_place = $6 WHERE id = $1`,
+      [id, type, description.trim(), pilotName, pilotId, date]
     );
-    if (changed && action.statut === "Implémentée") {
-      await client.query("DELETE FROM audit_checks WHERE action_id = $1", [id]);
-    }
+    await recordActivity(client, request.user, "action.edit", {
+      claimId: action.reclamation_id, subject: id, details: { Type: type, Pilote: pilotName }
+    });
   });
   response.status(204).end();
 });
@@ -804,8 +936,9 @@ app.patch("/api/actions/:id", authenticate, requireRole(...CUTTING_ROLES), async
 app.delete("/api/actions/:id", authenticate, requireRole(...CUTTING_ROLES), async (request, response) => {
   const { id } = request.params;
   await transaction(async client => {
-    await lockManagedAction(client, id, request.user);
+    const action = await lockManagedAction(client, id, request.user);
     await client.query("DELETE FROM actions_capa WHERE id = $1", [id]);
+    await recordActivity(client, request.user, "action.delete", { claimId: action.reclamation_id, subject: id, details: { Type: action.type_action, Pilote: action.responsable } });
   });
   response.status(204).end();
 });
@@ -819,23 +952,18 @@ app.patch(
       const { statut } = request.body || {};
       if (!isChoice(statut, ACTION_STATUSES)) throw httpError(400, "Statut d’action invalide.");
       const updated = await transaction(async (client) => {
-        const result = await client.query(
-          `SELECT a.statut, a.responsable_id, r.statut AS reclamation_statut, r.pris_en_charge_par
-           FROM actions_capa a JOIN reclamations r ON r.id = a.reclamation_id
-           WHERE a.id = $1 FOR UPDATE OF a`,
-          [request.params.id]
-        );
-        if (!result.rowCount) throw httpError(404, "Action introuvable.");
-        const current = result.rows[0];
-        if (current.responsable_id !== request.user.id) ensureClaimAccess(request.user, current);
+        const { action: current, claim } = await lockActionAndClaim(client, request.params.id);
+        if (current.responsable_id !== request.user.id) ensureClaimAccess(request.user, claim);
         const nextStatus = { Planifiée: "En cours", "En cours": "Implémentée" }[current.statut];
-        if (current.reclamation_statut === "Clôturée" || statut !== nextStatus) {
-          throw httpError(409, "Le statut doit avancer d’une seule étape sur une réclamation ouverte.");
+        if (claim.statut === "Clôturée" || claim.treatment_submitted_at || statut !== nextStatus) {
+          throw httpError(409, "Le statut doit avancer d’une seule étape sur une réclamation ouverte en traitement.");
         }
-        return client.query(
+        const changed = await client.query(
           "UPDATE actions_capa SET statut = $1 WHERE id = $2 RETURNING id",
           [statut, request.params.id]
         );
+        await recordActivity(client, request.user, "action.status", { claimId: current.reclamation_id, subject: request.params.id, details: { Avant: current.statut, Après: statut } });
+        return changed;
       });
       response.status(200).json({ id: updated.rows[0].id });
     } catch (error) {
@@ -844,59 +972,107 @@ app.patch(
   }
 );
 
-app.post(
-  "/api/actions/:id/evaluate",
-  authenticate,
-  requireRole("qualite_couture"),
-  async (request, response, next) => {
-    try {
-      await transaction(async (client) => {
-        const result = await client.query(
-          `SELECT a.id, a.reclamation_id, a.type_action, a.statut, a.efficace, r.statut AS reclamation_statut, r.created_by
-           FROM actions_capa a JOIN reclamations r ON r.id = a.reclamation_id
-           WHERE a.id = $1 FOR UPDATE OF a, r`,
-          [request.params.id]
-        );
-        if (!result.rowCount) throw httpError(404, "Action introuvable.");
-        const action = result.rows[0];
-        ensureClaimAccess(request.user, action);
-        if (action.type_action !== "Corrective" || action.statut !== "Implémentée" || action.efficace || action.reclamation_statut === "Clôturée") {
-          throw httpError(409, "Seule une action corrective implémentée d’une réclamation ouverte peut être évaluée.");
-        }
-        const required = await client.query(
-          `SELECT COUNT(DISTINCT type_action)::int AS types, BOOL_AND(statut = 'Implémentée') AS complete
-           FROM actions_capa WHERE reclamation_id = $1`,
-          [action.reclamation_id]
-        );
-        if (required.rows[0].types !== ACTION_TYPES.length || !required.rows[0].complete) {
-          throw httpError(409, "Les trois types d’action CAPA doivent être représentés et toutes les actions doivent être implémentées.");
-        }
-        const corrective = await client.query(
-          "SELECT date_mise_en_place FROM actions_capa WHERE id = $1",
-          [action.id]
-        );
-        const latestOccurrence = await client.query(
-          `SELECT quantite FROM occurrences_log
-           WHERE reclamation_id = $1 AND date_heure >= $2
-           ORDER BY date_heure DESC, id DESC LIMIT 1`,
-          [action.reclamation_id, corrective.rows[0].date_mise_en_place]
-        );
-        if (!latestOccurrence.rowCount || latestOccurrence.rows[0].quantite !== 0) {
-          throw httpError(409, "Le dernier relevé après l’action corrective doit être à zéro pour confirmer son efficacité.");
-        }
-        await client.query("UPDATE actions_capa SET efficace = TRUE WHERE id = $1", [action.id]);
-        await client.query(
-          `UPDATE reclamations SET statut = 'Clôturée' WHERE id = $1 AND NOT EXISTS (
-             SELECT 1 FROM actions_capa WHERE reclamation_id = $1 AND type_action = 'Corrective' AND NOT efficace
-           )`, [action.reclamation_id]
-        );
-      });
-      response.status(204).end();
-    } catch (error) {
-      next(error);
+async function lockActionAndClaim(client, id) {
+  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Action introuvable.");
+  const { rows: [claim] } = await client.query(
+    `SELECT id, statut, created_by, pris_en_charge_par, treatment_submitted_at
+     FROM reclamations WHERE id = (SELECT reclamation_id FROM actions_capa WHERE id = $1) FOR UPDATE`, [id]
+  );
+  if (!claim) throw httpError(404, "Action introuvable.");
+  const { rows: [action] } = await client.query(
+    `SELECT id, reclamation_id, statut, efficace, description, type_action, responsable_id, responsable
+     FROM actions_capa WHERE id = $1 FOR UPDATE`, [id]
+  );
+  if (!action) throw httpError(404, "Action introuvable.");
+  return { action, claim };
+}
+
+async function notifyClaim(client, recipientId, claimId, kind, description = null) {
+  await client.query(
+    "INSERT INTO claim_notifications (recipient_id, claim_id, kind, action_description) VALUES ($1,$2,$3,$4)",
+    [recipientId, claimId, kind, description]
+  );
+}
+
+app.get("/api/claim-notifications/next", authenticate, requireRole(...CLAIM_VIEW_ROLES), async (request, response) => {
+  const { rows: notifications } = await pool.query(
+    `SELECT id, claim_id, kind, action_description, details, (COUNT(*) OVER ())::int AS unread_count FROM claim_notifications n
+     WHERE n.recipient_id = $1 AND n.seen_at IS NULL AND (
+       n.kind <> 'claim_assigned' OR (
+         EXISTS (SELECT 1 FROM reclamations r WHERE r.id = n.claim_id
+                 AND r.pris_en_charge_par = n.recipient_id AND r.statut <> 'Clôturée')
+         AND n.id = (SELECT MAX(latest.id) FROM claim_notifications latest
+                     WHERE latest.claim_id = n.claim_id AND latest.kind = 'claim_assigned')
+       )
+     ) ORDER BY n.id LIMIT 50`, [request.user.id]
+  );
+  response.set("Cache-Control", "no-store").json({ notification: notifications[0] ?? null, notifications, unread: notifications[0]?.unread_count ?? 0 });
+});
+
+app.post("/api/claim-notifications/:id/ack", authenticate, requireRole(...CLAIM_VIEW_ROLES), async (request, response) => {
+  const { id } = request.params;
+  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Notification introuvable.");
+  await pool.query(
+    "UPDATE claim_notifications SET seen_at = clock_timestamp() WHERE id = $1 AND recipient_id = $2 AND seen_at IS NULL",
+    [id, request.user.id]
+  );
+  response.status(204).end();
+});
+
+app.post("/api/reclamations/:id/submit-treatment", authenticate, requireRole(...CUTTING_ROLES), async (request, response) => {
+  const { id } = request.params;
+  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Réclamation introuvable.");
+  await transaction(async client => {
+    const { rows: [claim] } = await client.query(
+      "SELECT statut, created_by, pris_en_charge_par, treatment_submitted_at FROM reclamations WHERE id = $1 FOR UPDATE", [id]
+    );
+    if (!claim || claim.pris_en_charge_par !== request.user.id) {
+      throw httpError(403, "Seul le responsable de la prise en charge peut confirmer le traitement.");
     }
-  }
-);
+    if (claim.statut !== "Prise en charge" || claim.treatment_submitted_at) {
+      throw httpError(409, "Le dossier doit être en cours de traitement.");
+    }
+    const { rows: [{ complete }] } = await client.query(
+      "SELECT COALESCE(BOOL_AND(statut = 'Implémentée'), FALSE) AS complete FROM actions_capa WHERE reclamation_id = $1", [id]
+    );
+    if (!complete) throw httpError(409, "Toutes les actions doivent être implémentées avant l’envoi à l’émetteur.");
+    await client.query("UPDATE reclamations SET treatment_submitted_at = clock_timestamp() WHERE id = $1", [id]);
+    await notifyClaim(client, claim.created_by, id, "review_requested");
+    await recordActivity(client, request.user, "claim.submit_treatment", { claimId: id });
+  });
+  response.status(204).end();
+});
+
+app.post("/api/actions/:id/evaluate", authenticate, requireRole("qualite_couture", "emetteur"), async (request, response) => {
+  const { effective } = request.body || {};
+  if (typeof effective !== "boolean") throw httpError(400, "Sélectionnez un verdict pour cette action.");
+  await transaction(async client => {
+    const { action, claim } = await lockActionAndClaim(client, request.params.id);
+    ensureClaimAccess(request.user, claim);
+    if (claim.statut !== "Prise en charge" || !claim.treatment_submitted_at || action.statut !== "Implémentée" || action.efficace) {
+      throw httpError(409, "Cette action n’est pas en attente d’évaluation.");
+    }
+    if (!effective) {
+      await client.query("UPDATE actions_capa SET statut = 'En cours' WHERE id = $1", [action.id]);
+      await client.query("UPDATE reclamations SET treatment_submitted_at = NULL WHERE id = $1", [claim.id]);
+      await notifyClaim(client, claim.pris_en_charge_par, claim.id, "action_rejected", action.description);
+      await recordActivity(client, request.user, "action.reject", { claimId: claim.id, subject: action.id });
+      return;
+    }
+    await client.query("UPDATE actions_capa SET efficace = TRUE WHERE id = $1", [action.id]);
+    await recordActivity(client, request.user, "action.evaluate", { claimId: claim.id, subject: action.id });
+    const closed = await client.query(
+      `UPDATE reclamations SET statut = 'Clôturée', treatment_submitted_at = NULL WHERE id = $1 AND NOT EXISTS (
+         SELECT 1 FROM actions_capa WHERE reclamation_id = $1 AND NOT efficace
+       )`, [claim.id]
+    );
+    if (closed.rowCount) {
+      await notifyClaim(client, claim.pris_en_charge_par, claim.id, "claim_closed");
+      await recordActivity(client, request.user, "claim.close", { claimId: claim.id });
+    }
+  });
+  response.status(204).end();
+});
 
 app.put(
   "/api/actions/:id/audit",
@@ -908,23 +1084,102 @@ app.put(
       if (!["", "Conforme", "NOK"].includes(conf) || typeof obs !== "string" || obs.length > 2000) {
         throw httpError(400, "Verdict et observation invalides.");
       }
-      const result = await pool.query(
-        `INSERT INTO audit_checks (action_id, conforme, observation, created_by)
-         SELECT a.id, $1, $2, $3 FROM actions_capa a JOIN reclamations r ON r.id = a.reclamation_id
-         WHERE a.id = $4 AND r.created_by = $3 AND a.type_action = 'Corrective' AND a.statut = 'Implémentée'
-         ON CONFLICT (action_id) DO UPDATE
-         SET conforme = EXCLUDED.conforme, observation = EXCLUDED.observation,
-             date_audit = NOW(), created_by = EXCLUDED.created_by
-         RETURNING action_id`,
-        [conf === "" ? null : conf === "Conforme", obs, request.user.id, request.params.id]
-      );
-      if (!result.rowCount) throw httpError(404, "Action corrective implémentée introuvable.");
+      await transaction(async client => {
+        const { action, claim } = await lockActionAndClaim(client, request.params.id);
+        ensureClaimAccess(request.user, claim);
+        if (claim.statut === "Clôturée") throw httpError(409, "Cette réclamation est clôturée et en lecture seule.");
+        if (action.type_action !== "Corrective" || action.statut !== "Implémentée") {
+          throw httpError(404, "Action corrective implémentée introuvable.");
+        }
+        await client.query(
+          `INSERT INTO audit_checks (action_id, conforme, observation, created_by)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (action_id) DO UPDATE
+           SET conforme = EXCLUDED.conforme, observation = EXCLUDED.observation,
+               date_audit = NOW(), created_by = EXCLUDED.created_by`,
+          [action.id, conf === "" ? null : conf === "Conforme", obs, request.user.id]
+        );
+        await recordActivity(client, request.user, "audit.update", {
+          claimId: claim.id, subject: action.id, details: { Verdict: conf || "Sans verdict" }
+        });
+      });
       response.status(204).end();
     } catch (error) {
       next(error);
     }
   }
 );
+
+const ACTIVITY_LABELS = {
+  "claim.create": "Création de réclamation",
+  "claim.auto_critical": "Passage automatique en criticité critique",
+  "claim.accept": "Prise en charge de réclamation",
+  "claim.assign": "Affectation de réclamation",
+  "claim.reassign": "Réaffectation de réclamation",
+  "claim.photos": "Ajout de photos",
+  "claim.occurrence": "Ajout de relevé d’occurrence",
+  "claim.close": "Clôture de réclamation",
+  "claim.submit_treatment": "Envoi du traitement à l’émetteur",
+  "action.create": "Ajout d’action",
+  "action.edit": "Modification d’action",
+  "action.delete": "Suppression d’action",
+  "action.status": "Changement de statut d’action",
+  "action.evaluate": "Validation d’efficacité",
+  "action.reject": "Action jugée non efficace",
+  "audit.update": "Enregistrement d’un constat d’audit terrain",
+  "export.pdf": "Préparation d’un export PDF"
+};
+
+app.get("/api/activity", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+  const { from, to, actor = "", type = "", before } = request.query;
+  const start = from === undefined ? null : parseDate(from);
+  const end = to === undefined ? null : parseDate(to);
+  if ((from !== undefined && !start) || (to !== undefined && !end) || (start && end && start > end) ||
+      typeof actor !== "string" || actor.length > 100 ||
+      (typeof type !== "string" || (type !== "" && !Object.hasOwn(ACTIVITY_LABELS, type))) ||
+      (before !== undefined && (typeof before !== "string" || !/^[1-9]\d{0,17}$/.test(before)))) {
+    throw httpError(400, "Filtres du journal invalides.");
+  }
+  const { rows } = await pool.query(
+    `SELECT id, occurred_at, actor_name, actor_matricule, event_type, claim_id, subject, details
+     FROM activity_log
+     WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
+       AND ($2::timestamptz IS NULL OR occurred_at <= $2)
+       AND ($3::text = '' OR strpos(lower(actor_name || ' ' || actor_matricule), lower($3)) > 0)
+       AND ($4::text = '' OR event_type = $4)
+       AND event_type = ANY($6::text[])
+       AND ($5::bigint IS NULL OR (occurred_at,id) <
+         (SELECT occurred_at,id FROM activity_log WHERE id = $5))
+     ORDER BY occurred_at DESC, id DESC LIMIT 51`,
+    [start, end, actor.trim(), type, before ?? null, Object.keys(ACTIVITY_LABELS)]
+  );
+  const entries = rows.slice(0, 50);
+  response.set("Cache-Control", "no-store").json({
+    entries, types: ACTIVITY_LABELS, next: rows.length > 50 ? entries.at(-1).id : null
+  });
+});
+
+app.post("/api/activity/pdf-export", authenticate, requireRole(...CUTTING_ROLES), async (request, response) => {
+  const { claimId, project } = request.body || {};
+  if (claimId != null && (typeof claimId !== "string" || !/^[1-9]\d{0,17}$/.test(claimId))) {
+    throw httpError(400, "Réclamation invalide.");
+  }
+  if (project != null && (typeof project !== "string" || !isText(project, 100))) {
+    throw httpError(400, "Projet invalide.");
+  }
+  if (request.user.role !== "administrateur" && (claimId == null || project != null)) {
+    throw httpError(403, "Vous pouvez exporter uniquement vos réclamations prises en charge.");
+  }
+  if (claimId != null) {
+    const { rows: [claim] } = await pool.query("SELECT pris_en_charge_par FROM reclamations WHERE id = $1", [claimId]);
+    if (!claim) throw httpError(404, "Réclamation introuvable.");
+    ensureClaimAccess(request.user, claim);
+  }
+  await recordActivity(pool, request.user, "export.pdf", {
+    claimId, details: project ? { Projet: project } : { Périmètre: claimId ? "Dossier individuel" : "Liste des réclamations" }
+  });
+  response.status(204).end();
+});
 
 app.use((error, _request, response, _next) => {
   if (response.headersSent) return;
