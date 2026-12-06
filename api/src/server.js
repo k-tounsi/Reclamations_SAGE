@@ -456,7 +456,7 @@ app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request
 
 app.patch("/api/users/:id/role", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { role } = request.body || {};
-  if (!QUALITY_ROLES.includes(role) && role !== "administrateur") throw httpError(403, "Sélectionnez un rôle métier ou Administrateur.");
+  if (!QUALITY_ROLES.includes(role)) throw httpError(403, "Sélectionnez un rôle métier.");
   if (!/^\d{1,18}$/.test(request.params.id)) throw httpError(400, "Identifiant de compte invalide.");
   const result = await pool.query(
     `UPDATE users_roles SET role = $1 WHERE id = $2 AND role = ANY($3::text[]) RETURNING ${USER_FIELDS}`,

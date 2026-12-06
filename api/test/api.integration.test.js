@@ -60,6 +60,7 @@ test.before(async () => {
       const search = url.searchParams.get("search");
       const content = [search === "E-TEST-02" ?
         { ...employee, matricule: "E-TEST-02", hasLeftCompany: true } : employee];
+      if (["E-ADMIN-01", "E-ADMIN-02"].includes(search)) content.push({ ...employee, matricule: search });
       response.end(JSON.stringify({ content, last: true }));
       return;
     }
@@ -627,7 +628,7 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal(historicalClaim.categorie, "Défaut test");
   assert.equal(historicalClaim.defect_reaction, "Isoler");
   assert.equal(history.defectCatalog.defects.some(defect => defect.code === catalogueDefect.code), false);
-  assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: { ...employee, role: "administrateur" } })).status, 403);
+  assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: { ...employee, role: "administrateur" } })).status, 400);
   assert.equal((await request("/api/users", { method: "POST", cookie, body: { ...employee, role: "emetteur" } })).status, 403);
   assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: employee })).status, 403);
   const created = await request("/api/users", { method: "POST", cookie, body: employee });
@@ -640,6 +641,18 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal(user.nom_complet, "Compte test RH");
   assert.equal(user.departement, "Qualité");
   assert.equal(rhLogins, 2);
+  for (const [actorCookie, matricule] of [[operator.cookie, "E-ADMIN-01"], [cookie, "E-ADMIN-02"]]) {
+    assert.equal((await request("/api/users/rh/" + matricule, { cookie: actorCookie })).status, 200);
+    const createdAdmin = await request("/api/users", {
+      method: "POST", cookie: actorCookie,
+      body: { matricule, role: "administrateur", temporaryPassword: "TemporaryAdminPass123" }
+    });
+    assert.equal(createdAdmin.status, 201);
+    assert.equal((await createdAdmin.json()).user.role, "administrateur");
+  }
+  assert.equal((await request("/api/users", {
+    method: "POST", cookie: operator.cookie, body: { ...employee, role: "super_admin" }
+  })).status, 403);
   assert.equal((await request("/api/users", {
     method: "POST", cookie, body: { ...employee, matricule: " e-test-01 " }
   })).status, 409);

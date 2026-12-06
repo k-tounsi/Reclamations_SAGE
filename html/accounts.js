@@ -188,7 +188,7 @@ function accountRow(user){
  const id=esc(user.id);
  const canToggle=me.r==="super_admin"&&user.role!=="super_admin";
  return `<tr><td><strong>${esc(user.matricule)}</strong></td><td>${esc(user.nom_complet)}</td><td>${esc(user.departement||"—")}</td><td>${esc(user.poste||"—")}</td>
- <td>${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions([...qualityRoles,"administrateur"],user.role)}</select>`:accountRoles[user.role]}</td>
+ <td>${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(qualityRoles,user.role)}</select>`:accountRoles[user.role]}</td>
  <td><span class="account-status ${user.active?"active":"inactive"}">${user.active?"Actif":"Désactivé"}</span></td>
  <td><div class="account-actions account-row-actions">${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:"—"}</div></td></tr>`;
 }
