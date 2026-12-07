@@ -12,6 +12,17 @@ Premier démarrage
 
 Comptes et connexion
 --------------------
+Docker applique automatiquement bootstrap/default-accounts.sql au démarrage
+de l’API, après la création du schéma, y compris avec un volume existant.
+Sur un autre serveur, copier ce fichier privé à côté du projet, dans le
+dossier bootstrap. En son absence, l’application démarre sans cet import.
+
+L’import utilise le matricule, le nom complet, le département et le poste.
+Il crée les comptes manquants et applique les rôles du classeur une seule
+fois par base. Les comptes existants gardent leur mot de passe et leur statut.
+Le matricule est le mot de passe provisoire de tous les comptes importés, y compris celui de Selmi Walid (4902).
+Les nouveaux comptes doivent changer leur mot de passe à la première connexion.
+
 Au premier démarrage, se connecter en tant que super administrateur avec
 le matricule 5235 et le mot de passe provisoire 5235. L’écran de changement
 s’ouvre immédiatement et exige un nouveau mot de passe d’au moins
@@ -42,8 +53,8 @@ ce mot de passe à sa prochaine connexion. Après cinq échecs, le matricule
 est bloqué pendant 15 minutes. Une connexion réussie remet à zéro le compteur.
 Chaque utilisateur peut changer son mot de passe dans « Modifier mon compte ».
 
-Validation obligatoire dans Sage RH
------------------------------------
+Validation Sage RH des comptes créés depuis l’interface
+-------------------------------------------------------
 Configurer une seule fois dans le .env de Réclamations l’adresse
 RH_API_BASE_URL (suffixe /api/v1), RH_SERVICE_MATRICULE et RH_SERVICE_PASSWORD.
 Utiliser un compte RH dédié déjà autorisé à consulter les employés. Sage RH

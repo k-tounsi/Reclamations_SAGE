@@ -149,11 +149,14 @@ CREATE TABLE IF NOT EXISTS activity_log (
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     actor_name TEXT NOT NULL,
     actor_matricule TEXT NOT NULL,
+    actor_ip INET,
     event_type TEXT NOT NULL,
     claim_id BIGINT,
     subject TEXT,
     details JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+ALTER TABLE activity_log ADD COLUMN IF NOT EXISTS actor_ip INET;
 
 CREATE INDEX IF NOT EXISTS idx_activity_log_time ON activity_log (occurred_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_log_claim_assignment ON activity_log (claim_id, occurred_at DESC, id DESC)

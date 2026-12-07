@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
+const { isIP } = require("node:net");
 const path = require("node:path");
 const bcrypt = require("bcryptjs");
 const express = require("express");
@@ -97,7 +98,8 @@ async function authenticate(request, response, next) {
       [tokenHash(token)]
     );
     if (!result.rowCount) throw httpError(401, "Session expirée. Veuillez vous reconnecter.");
-    request.user = result.rows[0];
+    const clientIp = request.ip;
+    request.user = { ...result.rows[0], actor_ip: isIP(clientIp) ? clientIp : null };
     next();
   } catch (error) {
     next(error);
@@ -129,9 +131,9 @@ async function transaction(callback) {
 
 async function recordActivity(client, user, type, { claimId = null, subject = null, details = {} } = {}) {
   await client.query(
-    `INSERT INTO activity_log (actor_name, actor_matricule, event_type, claim_id, subject, details)
-     VALUES ($1,$2,$3,$4,$5,$6)`,
-    [user.nom_complet, user.matricule, type, claimId, subject, JSON.stringify(details)]
+    `INSERT INTO activity_log (actor_name, actor_matricule, actor_ip, event_type, claim_id, subject, details)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [user.nom_complet, user.matricule, user.actor_ip, type, claimId, subject, JSON.stringify(details)]
   );
 }
 
@@ -156,6 +158,17 @@ async function loadSchema() {
 
 async function initialize() {
   await loadSchema();
+  if (process.env.DEFAULT_ACCOUNTS_SQL) {
+    const accountsSql = await fs.readFile(process.env.DEFAULT_ACCOUNTS_SQL, "utf8").catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (accountsSql === null) {
+      console.warn("Import des comptes ignoré : fichier SQL absent.");
+    } else {
+      await pool.query(accountsSql);
+    }
+  }
   const existing = await pool.query("SELECT role FROM users_roles WHERE matricule = $1", [INITIAL_SUPERADMIN]);
   if (existing.rowCount) {
     if (existing.rows[0].role !== "super_admin") {
@@ -1145,7 +1158,7 @@ app.get("/api/activity", authenticate, requireRole(...ADMIN_ROLES), async (reque
     throw httpError(400, "Filtres du journal invalides.");
   }
   const { rows } = await pool.query(
-    `SELECT id, occurred_at, actor_name, actor_matricule, event_type, claim_id, subject, details
+    `SELECT id, occurred_at, actor_name, actor_matricule, host(actor_ip) AS actor_ip, event_type, claim_id, subject, details
      FROM activity_log
      WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
        AND ($2::timestamptz IS NULL OR occurred_at <= $2)

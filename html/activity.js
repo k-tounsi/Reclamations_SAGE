@@ -9,7 +9,7 @@ function activityView(){
   </form>
   <p id="activity-status" class="mu" role="status"></p>
   <div class="sc table-frame"><table>
-   <thead><tr><th>Date et heure</th><th>Auteur</th><th>Matricule</th><th>Opération</th><th>Référence / cible</th><th>Détails</th></tr></thead>
+   <thead><tr><th>Date et heure</th><th>Auteur</th><th>Matricule</th><th>Adresse IP</th><th>Opération</th><th>Référence / cible</th><th>Détails</th></tr></thead>
    <tbody id="activity-rows"></tbody>
   </table></div>
   <p><button type="button" id="activity-more" hidden onclick="loadActivity($('#activity-form'),true)">Afficher plus</button></p>
@@ -46,7 +46,7 @@ async function loadActivity(form,append=false){
    const target=[entry.claim_id?ref({id:entry.claim_id}):"",entry.subject].filter(Boolean).join(" · ");
    const details=Object.entries(entry.details).map(([key,value])=>`<span>${esc(key)} <strong>${esc(key==="Relevé"?fmt(value):value)}</strong></span>`).join("");
    const date=new Intl.DateTimeFormat("fr-FR",{dateStyle:"short",timeStyle:"medium"}).format(new Date(entry.occurred_at));
-   return `<tr><td class="activity-date">${esc(date)}</td><td>${esc(entry.actor_name)}</td><td>${esc(entry.actor_matricule)}</td><td>${esc(types[entry.event_type]??entry.event_type)}</td><td>${esc(target||"—")}</td><td class="activity-details">${details||"—"}</td></tr>`;
+   return `<tr><td class="activity-date">${esc(date)}</td><td>${esc(entry.actor_name)}</td><td>${esc(entry.actor_matricule)}</td><td>${esc(entry.actor_ip??"—")}</td><td>${esc(types[entry.event_type]??entry.event_type)}</td><td>${esc(target||"—")}</td><td class="activity-details">${details||"—"}</td></tr>`;
   }).join("");
   body.insertAdjacentHTML("beforeend",markup);
   status.textContent=body.rows.length?`${body.rows.length} opération${body.rows.length===1?"":"s"} affichée${body.rows.length===1?"":"s"}`:"Aucune opération pour ces filtres.";

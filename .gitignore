@@ -1,3 +1,5 @@
 .env
 api/.env
 api/node_modules/
+/bootstrap/
+/mot-de-passe-4902.txt

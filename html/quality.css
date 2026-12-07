@@ -207,12 +207,20 @@ body:has(.login-shell){background:#041f19}
 .account-metric-icon svg{width:26px;height:26px}
 .account-metric>div{display:grid;gap:2px;font-size:.85rem;color:var(--mu)}
 .account-metric strong{font-size:1.65rem;line-height:1.1;color:var(--tx);font-variant-numeric:tabular-nums}
-.account-columns{display:grid;grid-template-columns:minmax(295px,1fr) minmax(0,1.8fr);align-items:start;gap:20px}
-.account-columns .account-card{padding:0;overflow:hidden}
+.account-list-card{padding:0;overflow:hidden}
+.account-create-card{width:min(620px, calc(100% - 24px));max-height:calc(100dvh - 24px);margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--bd);border-radius:16px;background:#fff;color:var(--tx);box-shadow:0 20px 65px #091c1660}
+.account-create-card::backdrop{background:#091f1980}
+.workspace[data-view="users"] main{min-width:0;max-width:none}
 .account-card-title{display:flex;align-items:center;gap:12px;color:#fff;background:linear-gradient(110deg,#08372b,#0b5b45 70%,#083d32);padding:14px 18px}
 .account-card .account-card-title{margin:0}
 .account-card-title svg{width:34px;height:34px;padding:6px;background:#ffffff22;border-radius:9px;flex:none}
-.account-card-title span{margin-inline-start:auto;background:#ffffff26;border-radius:8px;padding:4px 8px;font-size:.8rem;font-weight:600}
+.account-list-heading{justify-content:space-between;flex-wrap:wrap}
+.account-list-heading h2,.account-list-tools{display:flex;align-items:center;gap:10px}
+.account-list-heading h2{margin:0}
+.account-list-tools{flex-wrap:wrap}
+.account-list-tools span{background:#ffffff26;border-radius:8px;padding:4px 8px;font-size:.8rem;font-weight:600}
+.account-list-tools button{display:inline-flex;align-items:center;gap:8px;background:#fff;color:#0b513e}
+.account-list-tools button svg{width:20px;height:20px;padding:0;background:none}
 .account-card-body{padding:16px 18px 20px}
 .account-create-card .rh-lookup{padding:0;background:none;border:0}
 .account-create-card .rh-lookup-controls input{flex:1 1 5rem;max-width:none}
@@ -223,8 +231,9 @@ body:has(.login-shell){background:#041f19}
 .rh-lookup-status[data-state="success"],.rh-lookup-status[data-state="error"]{padding:6px 10px;border-radius:7px}
 .rh-lookup-status[data-state="success"]{background:#e7f5ed}
 .rh-lookup-status[data-state="error"]{background:#faeeee}
-.account-create-actions{border:0;padding-top:3px}
-.account-create-actions button{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
+.account-create-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;padding-top:12px}
+.account-create-actions button{display:inline-flex;align-items:center;gap:8px}
+.account-create-error{padding:8px 10px;border-radius:7px;background:#faeeee;color:#8d2535}
 .account-create-actions svg{width:21px;height:21px}
 .account-list-card .account-filters{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-block:0 20px}
 .account-list-card .account-results table{min-width:650px}
@@ -243,10 +252,6 @@ body:has(.login-shell){background:#041f19}
 .account-settings .password-change-form input,.account-create-card .login-password input{width:100%}
 .account-settings .login-password input,.account-create-card .login-password input{padding-inline-end:52px}
 .account-settings .password-submit{margin-top:18px}
-@media(max-width:1230px){
- .account-columns{grid-template-columns:1fr}
- .account-create-card .account-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}
-}
 @media(max-width:760px){
  .account-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
  .account-metric{gap:8px;padding:11px}
@@ -517,7 +522,6 @@ body:has(.login-shell){background:#041f19}
 .activity-details span{display:block}
 .activity-panel #activity-status{margin-block:12px}
 .claim-occurrence-total{display:inline-block;color:var(--mu);font-size:.78rem;white-space:nowrap}
-.account-columns-single{grid-template-columns:minmax(0,1fr)}
 .claim-status.status-review{background:#e8f1ff;color:#244c82}
 .page-heading-actions{display:flex;align-items:center;gap:12px;margin-inline-start:auto}
 .notifications-bell{position:relative;display:grid;place-items:center;width:42px;height:42px;padding:0}

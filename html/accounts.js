@@ -109,13 +109,13 @@ function accountsView(){
  const roles=[...qualityRoles,"administrateur",...(isSuperAdmin?["super_admin"]:[])];
  return `<div class="account-metrics">
  ${[["total","Total des comptes","users"],["active","Comptes actifs","check"],["inactive","Comptes inactifs","clock"],["departments","Départements","building"]].map(([key,label,icon])=>`<div class="card account-metric" data-metric="${key}"><span class="account-metric-icon">${loginIcon(icon)}</span><div><span>${label}</span><strong id="account-metric-${key}">—</strong></div></div>`).join("")}
- </div><div class="account-columns"><section class="card account-card account-create-card">
- <h2 class="account-card-title">${loginIcon("userPlus")}Créer un compte</h2>
+ </div><dialog id="account-create-dialog" class="account-card account-create-card" aria-labelledby="account-create-title" oncancel="if(this.querySelector('form').dataset.submitting)event.preventDefault()" onclose="resetAccountCreation(this)">
+ <h2 id="account-create-title" class="account-card-title">${loginIcon("userPlus")}Créer un compte</h2>
  <div class="account-card-body">
  <form onsubmit="createAccount(event)">
  <div class="rh-lookup">
  <label for="account-matricule">Matricule</label>
- <div class="rh-lookup-controls"><input id="account-matricule" name="matricule" required maxlength="40" autocomplete="off" oninput="accountMatriculeChanged(this.form)">
+ <div class="rh-lookup-controls"><input id="account-matricule" name="matricule" required autofocus maxlength="40" autocomplete="off" oninput="accountMatriculeChanged(this.form)">
  <button type="button" onclick="findRhEmployee(this)">Rechercher dans Sage RH</button></div>
  <p class="rh-lookup-status" data-rh-status role="status"></p>
  </div>
@@ -128,10 +128,19 @@ function accountsView(){
  <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,"qualite_couture")}</select></label>
  <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:"Matricule par défaut",required:false})}</div>
  </div>
- <div class="account-create-actions"><p class="mu">Pour un compte administrateur, choisissez un mot de passe provisoire d’au moins 8 caractères, différent du matricule.</p><button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button></div>
- </form></div></section>
+ <p class="mu">Pour un compte administrateur, choisissez un mot de passe provisoire d’au moins 8 caractères, différent du matricule.</p>
+ <p class="account-create-error" data-create-error role="alert" hidden></p>
+ <div class="account-create-actions">
+ <button type="button" data-create-cancel onclick="this.closest('dialog').close()">Annuler</button>
+ <button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button>
+ </div>
+ </form></div></dialog>
  <section class="card account-card account-list-card">
- <h2 class="account-card-title">${loginIcon("users")}Comptes existants <span id="account-count" role="status">Chargement…</span></h2>
+ <div class="account-card-title account-list-heading">
+ <h2>${loginIcon("users")}Comptes existants</h2>
+ <div class="account-list-tools"><span id="account-count" role="status">Chargement…</span>
+ <button type="button" aria-haspopup="dialog" aria-controls="account-create-dialog" onclick="this.focus();$('#account-create-dialog').showModal()">${loginIcon("userPlus")} Créer un compte</button></div>
+ </div>
  <div class="account-card-body">
  <div class="account-fields account-filters">
  <label>Rechercher un employé<input id="account-search" type="search" placeholder="Matricule, nom ou poste" oninput="filterAccounts()"></label>
@@ -140,9 +149,9 @@ function accountsView(){
  <label class="account-role-filter">Rôle<select id="account-role" onchange="filterAccounts()"><option value="">Tous les rôles</option>${roleOptions([...qualityRoles,"administrateur","super_admin"],"")}</select></label>
  </div>
  <div id="account-results" class="sc account-results"></div>
- <div class="account-list-footer"><label>Lignes par page<select id="account-page-size" onchange="filterAccounts()"><option>10</option><option>25</option><option>40</option></select></label>
+ <div class="account-list-footer"><label>Lignes par page<select id="account-page-size" onchange="filterAccounts()"><option value="all">Toutes</option><option>10</option><option>25</option><option>40</option></select></label>
  <div id="account-pagination" class="account-actions"></div></div>
- </div></section></div>`;
+ </div></section>`;
 }
 async function loadAccounts(){
  try{
@@ -173,7 +182,8 @@ function showAccounts(offset=0){
  $("#account-metric-active").textContent=active;
  $("#account-metric-inactive").textContent=accounts.length-active;
  $("#account-metric-departments").textContent=new Set(accounts.map(user=>user.departement).filter(Boolean)).size;
- const pageSize=Number($("#account-page-size").value), last=Math.max(0,Math.ceil(matches.length/pageSize)-1);
+ const pageSize=Number($("#account-page-size").value)||Math.max(1,matches.length);
+ const last=Math.max(0,Math.ceil(matches.length/pageSize)-1);
  accountPage=Math.max(0,Math.min(last,accountPage+offset));
  $("#account-count").textContent=`${matches.length} compte${matches.length===1?"":"s"}`;
  $("#account-results").innerHTML=matches.length?`<table><thead><tr><th>Matricule</th><th>Nom</th><th>Département</th><th>Poste</th><th>Rôle</th><th>Statut</th><th>Actions</th></tr></thead>
@@ -243,21 +253,37 @@ async function findRhEmployee(button){
   }
  }finally{button.disabled=false}
 }
+function resetAccountCreation(dialog){
+ const form=dialog.querySelector("form"), error=form.querySelector("[data-create-error]");
+ clearRhLookup(form);
+ form.reset();
+ updateCreationPassword(form);
+ error.hidden=true;
+ error.textContent="";
+ const password=form.elements.temporaryPassword;
+ if(password.type==="text")togglePassword(form.querySelector(".login-password button"));
+}
 async function createAccount(event){
  event.preventDefault();
  const form=event.currentTarget, button=form.querySelector('button[type="submit"]');
- if(form.dataset.rhMatricule!==form.elements.matricule.value.trim().toUpperCase())return;
- button.disabled=true;
+ if(form.dataset.submitting||form.dataset.rhMatricule!==form.elements.matricule.value.trim().toUpperCase())return;
+ const cancel=form.querySelector("[data-create-cancel]"), error=form.querySelector("[data-create-error]");
+ form.dataset.submitting="true";
+ button.disabled=cancel.disabled=true;
+ error.hidden=true;
  try{
-  const data=await api("/api/users",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(form)))});
-  clearRhLookup(form);form.reset();updateCreationPassword(form);
-  if(tab==="users"){
-   $("#account-search").value=data.user.matricule;
-   $("#account-department").value="";$("#account-status").value="";$("#account-role").value="";accountPage=0;
-   await loadAccounts();
-  }
+  await api("/api/users",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+  form.closest("dialog").close();
+  if(tab==="users")await loadAccounts();
   notice("Compte créé.");
- }catch(error){failure(error)}finally{button.disabled=!form.dataset.rhMatricule}
+ }catch(failure){
+  error.hidden=false;
+  error.textContent=failure.message||"Impossible de créer le compte.";
+ }finally{
+  delete form.dataset.submitting;
+  cancel.disabled=false;
+  button.disabled=!form.dataset.rhMatricule;
+ }
 }
 async function updateAccount(control,id,field,value){
  control.disabled=true;

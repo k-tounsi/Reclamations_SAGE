@@ -26,6 +26,9 @@ services:
       RH_SERVICE_MATRICULE: ${RH_SERVICE_MATRICULE:-}
       RH_SERVICE_PASSWORD: ${RH_SERVICE_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEFAULT_ACCOUNTS_SQL: /bootstrap/default-accounts.sql
+    volumes:
+      - ./bootstrap:/bootstrap:ro
     depends_on:
       db:
         condition: service_healthy
