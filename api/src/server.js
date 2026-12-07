@@ -412,9 +412,8 @@ function provisionalPassword(matricule, value) {
 }
 
 function canAssignRole(actor, role) {
-  return actor === "super_admin"
-    ? QUALITY_ROLES.includes(role) || ADMIN_ROLES.includes(role)
-    : actor === "administrateur" && role === "administrateur";
+  return QUALITY_ROLES.includes(role) || role === "administrateur" ||
+    (actor === "super_admin" && role === "super_admin");
 }
 
 app.get("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {

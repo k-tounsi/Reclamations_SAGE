@@ -106,12 +106,11 @@ function roleOptions(roles,selected){
 }
 function accountsView(){
  const isSuperAdmin=me.r==="super_admin";
- const defaultRole=isSuperAdmin?"qualite_couture":"administrateur";
- const roles=isSuperAdmin?[...qualityRoles,"administrateur","super_admin"]:["administrateur"];
+ const roles=[...qualityRoles,"administrateur",...(isSuperAdmin?["super_admin"]:[])];
  return `<div class="account-metrics">
  ${[["total","Total des comptes","users"],["active","Comptes actifs","check"],["inactive","Comptes inactifs","clock"],["departments","Départements","building"]].map(([key,label,icon])=>`<div class="card account-metric" data-metric="${key}"><span class="account-metric-icon">${loginIcon(icon)}</span><div><span>${label}</span><strong id="account-metric-${key}">—</strong></div></div>`).join("")}
  </div><div class="account-columns"><section class="card account-card account-create-card">
- <h2 class="account-card-title">${loginIcon("userPlus")}${isSuperAdmin?"Créer un compte":"Créer un compte administrateur"}</h2>
+ <h2 class="account-card-title">${loginIcon("userPlus")}Créer un compte</h2>
  <div class="account-card-body">
  <form onsubmit="createAccount(event)">
  <div class="rh-lookup">
@@ -126,8 +125,8 @@ function accountsView(){
  <label>Poste occupé<input name="poste" readonly></label>
  </div>
  <div class="account-fields account-role-fields">
- <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,defaultRole)}</select></label>
- <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:isSuperAdmin?"Matricule par défaut":"Au moins 8 caractères",required:!isSuperAdmin})}</div>
+ <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,"qualite_couture")}</select></label>
+ <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:"Matricule par défaut",required:false})}</div>
  </div>
  <div class="account-create-actions"><p class="mu">Pour un compte administrateur, choisissez un mot de passe provisoire d’au moins 8 caractères, différent du matricule.</p><button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button></div>
  </form></div></section>

@@ -630,8 +630,7 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal(history.defectCatalog.defects.some(defect => defect.code === catalogueDefect.code), false);
   assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: { ...employee, role: "administrateur" } })).status, 400);
   assert.equal((await request("/api/users", { method: "POST", cookie, body: { ...employee, role: "emetteur" } })).status, 403);
-  assert.equal((await request("/api/users", { method: "POST", cookie: operator.cookie, body: employee })).status, 403);
-  const created = await request("/api/users", { method: "POST", cookie, body: employee });
+  const created = await request("/api/users", { method: "POST", cookie: operator.cookie, body: employee });
   assert.equal(created.status, 201);
   const { user } = await created.json();
   assert.equal(user.role, "qualite_couture");
