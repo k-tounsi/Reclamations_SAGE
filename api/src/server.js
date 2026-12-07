@@ -188,9 +188,8 @@ function validMatricule(value) {
   return /^[A-Z0-9_-]{1,40}$/.test(value);
 }
 
-function validPassword(password, matricule, minimumLength = 8) {
-  return typeof password === "string" && password.trim().length >= minimumLength &&
-    Buffer.byteLength(password, "utf8") <= 72 && password.trim().toUpperCase() !== matricule;
+function validPassword(password) {
+  return typeof password === "string" && password.length > 0 && Buffer.byteLength(password, "utf8") <= 72;
 }
 
 function sessionUser(user) {
@@ -388,8 +387,8 @@ app.get("/api/session", authenticate, (request, response) => {
 
 app.post("/api/password", authenticate, async (request, response) => {
   const { currentPassword, password } = request.body || {};
-  if (!validPassword(password, request.user.matricule) || password === currentPassword) {
-    throw httpError(400, "Choisissez un nouveau mot de passe différent, de 8 caractères minimum et de 72 octets maximum.");
+  if (!validPassword(password)) {
+    throw httpError(400, "Le mot de passe est requis et ne peut pas dépasser 72 octets.");
   }
   if (typeof currentPassword !== "string" || currentPassword.length > 200) {
     throw httpError(400, "Mot de passe actuel requis.");
@@ -418,8 +417,8 @@ app.post("/api/password", authenticate, async (request, response) => {
 
 function provisionalPassword(matricule, value) {
   if (value === undefined || value === "" || value === matricule) return matricule;
-  if (!validPassword(value, matricule)) {
-    throw httpError(400, "Le mot de passe personnalisé doit contenir au moins 8 caractères et au plus 72 octets.");
+  if (!validPassword(value)) {
+    throw httpError(400, "Le mot de passe personnalisé ne peut pas dépasser 72 octets.");
   }
   return value;
 }
@@ -450,9 +449,6 @@ app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request
   if (!validMatricule(matricule)) throw httpError(400, "Saisissez un matricule valide.");
   if (!canAssignRole(request.user.role, role)) throw httpError(403, "Vous ne pouvez pas attribuer ce rôle.");
   const password = provisionalPassword(matricule, temporaryPassword);
-  if (role === "administrateur" && password === matricule) {
-    throw httpError(400, "Choisissez un mot de passe provisoire différent du matricule pour ce compte administrateur.");
-  }
   const existing = await pool.query("SELECT 1 FROM users_roles WHERE matricule = $1", [matricule]);
   if (existing.rowCount) throw httpError(409, "Ce matricule possède déjà un compte.");
   const { nom_complet, departement, poste } = await lookupEmployee(matricule);
@@ -832,11 +828,11 @@ app.post(
           "SELECT GREATEST(COUNT(*) - 1, 0)::int AS count FROM occurrences_log WHERE reclamation_id = $1",
           [request.params.id]
         );
-        const becameCritical = addedCount >= 3 && claim.criticite !== "critique";
+        const becameCritical = addedCount >= 2 && claim.criticite !== "critique";
         if (becameCritical) {
           await client.query("UPDATE reclamations SET criticite = 'critique' WHERE id = $1", [request.params.id]);
           await recordActivity(client, request.user, "claim.auto_critical", {
-            claimId: request.params.id, details: { Motif: "Seuil de trois nouveaux relevés", "Relevés ajoutés": addedCount }
+            claimId: request.params.id, details: { Motif: "Seuil de deux nouveaux relevés", "Relevés ajoutés": addedCount }
           });
         }
         const details = { addedCount, source, quantity: quantite, becameCritical, critical: becameCritical || claim.criticite === "critique" };

@@ -8,9 +8,9 @@ function activityView(){
    <button type="submit" class="p">Filtrer</button>
   </form>
   <p id="activity-status" class="mu" role="status"></p>
-  <div class="sc table-frame"><table>
-   <thead><tr><th>Date et heure</th><th>Auteur</th><th>Matricule</th><th>Adresse IP</th><th>Opération</th><th>Référence / cible</th><th>Détails</th></tr></thead>
-   <tbody id="activity-rows"></tbody>
+  <div class="sc table-frame"><table class="mobile-records" role="table">
+   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Date et heure</th><th role="columnheader" scope="col">Auteur</th><th role="columnheader" scope="col">Matricule</th><th role="columnheader" scope="col">Adresse IP</th><th role="columnheader" scope="col">Opération</th><th role="columnheader" scope="col">Référence / cible</th><th role="columnheader" scope="col">Détails</th></tr></thead>
+   <tbody id="activity-rows" role="rowgroup"></tbody>
   </table></div>
   <p><button type="button" id="activity-more" hidden onclick="loadActivity($('#activity-form'),true)">Afficher plus</button></p>
  </section>`;
@@ -46,7 +46,7 @@ async function loadActivity(form,append=false){
    const target=[entry.claim_id?ref({id:entry.claim_id}):"",entry.subject].filter(Boolean).join(" · ");
    const details=Object.entries(entry.details).map(([key,value])=>`<span>${esc(key)} <strong>${esc(key==="Relevé"?fmt(value):value)}</strong></span>`).join("");
    const date=new Intl.DateTimeFormat("fr-FR",{dateStyle:"short",timeStyle:"medium"}).format(new Date(entry.occurred_at));
-   return `<tr><td class="activity-date">${esc(date)}</td><td>${esc(entry.actor_name)}</td><td>${esc(entry.actor_matricule)}</td><td>${esc(entry.actor_ip??"—")}</td><td>${esc(types[entry.event_type]??entry.event_type)}</td><td>${esc(target||"—")}</td><td class="activity-details">${details||"—"}</td></tr>`;
+   return `<tr role="row"><td role="cell" data-label="Date et heure" class="activity-date">${esc(date)}</td><td role="cell" data-label="Auteur">${esc(entry.actor_name)}</td><td role="cell" data-label="Matricule">${esc(entry.actor_matricule)}</td><td role="cell" data-label="Adresse IP">${esc(entry.actor_ip??"—")}</td><td role="cell" data-label="Opération">${esc(types[entry.event_type]??entry.event_type)}</td><td role="cell" data-label="Référence / cible">${esc(target||"—")}</td><td role="cell" data-label="Détails" class="activity-details">${details||"—"}</td></tr>`;
   }).join("");
   body.insertAdjacentHTML("beforeend",markup);
   status.textContent=body.rows.length?`${body.rows.length} opération${body.rows.length===1?"":"s"} affichée${body.rows.length===1?"":"s"}`:"Aucune opération pour ces filtres.";

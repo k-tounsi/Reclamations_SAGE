@@ -538,8 +538,8 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
       const inbox = await request("/api/claim-notifications/next", { cookie: recipient }).then(response => response.json());
       const receipts = inbox.notifications.filter(entry => entry.kind === "occurrence_added" && entry.claim_id === otherId);
       assert.deepEqual(receipts.map(entry => entry.details.addedCount), [1, 2, 3, 4]);
-      assert.deepEqual(receipts.map(entry => entry.details.critical), [false, false, true, true]);
-      assert.deepEqual(receipts.map(entry => entry.details.becameCritical), [false, false, true, false]);
+      assert.deepEqual(receipts.map(entry => entry.details.critical), [false, true, true, true]);
+      assert.deepEqual(receipts.map(entry => entry.details.becameCritical), [false, true, false, false]);
     }
     const firstOnAlreadyCritical = await request(`/api/reclamations/${second}/occurrences`, {
       cookie: coutureLogin.cookie, method: "POST", body: { source: "Couture", quantite: 1, date_heure: new Date().toISOString() }
@@ -670,7 +670,7 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal((await provisional.response.json()).user.mustChangePassword, true);
   assert.equal((await request("/api/state", { cookie: provisional.cookie })).status, 403);
   assert.equal((await request("/api/password", {
-    method: "POST", cookie: provisional.cookie, body: { currentPassword: employee.matricule, password: "Abc123!" }
+    method: "POST", cookie: provisional.cookie, body: { currentPassword: employee.matricule, password: "" }
   })).status, 400);
   const password = "Ax!7pQ2s";
   const firstChange = await request("/api/password", {

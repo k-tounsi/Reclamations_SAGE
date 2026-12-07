@@ -17,7 +17,7 @@ function renderPasswordChange(){
  const panel=$(".login-panel");
  panel.querySelectorAll(":scope > :not(svg)").forEach(element=>element.remove());
  panel.insertAdjacentHTML("beforeend",`<div class="login-heading"><span>${loginIcon("lock")}</span>
- <div><h2 id="login-title">Changez votre mot de passe</h2><p>Choisissez un nouveau mot de passe d’au moins 8 caractères pour continuer.</p></div></div>
+ <div><h2 id="login-title">Changez votre mot de passe</h2><p>Choisissez un nouveau mot de passe. L’indicateur estime sa robustesse.</p></div></div>
  ${passwordChangeForm(true)}`);
  bindPasswordStrength();
  $("#current-password").focus();
@@ -28,12 +28,12 @@ function accountSettingsView(){
 function passwordChangeForm(provisional){
  return `<form class="password-change-form" onsubmit="changePassword(event)">
  <label for="current-password">${provisional?"Mot de passe provisoire":"Mot de passe actuel"}</label>${passwordField("current-password","currentPassword","current-password")}
- <label for="new-password">Nouveau mot de passe</label>${passwordField("new-password","password","new-password",{minLength:8,describedBy:"password-strength-label"})}
+ <label for="new-password">Nouveau mot de passe</label>${passwordField("new-password","password","new-password",{describedBy:"password-strength-label"})}
  <div id="password-strength" class="password-strength" hidden>
  <div class="password-strength-heading"><span>Robustesse estimée</span><strong id="password-strength-label" role="status"></strong></div>
  <div class="password-strength-meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
  </div>
- <label for="confirm-password">Confirmer le nouveau mot de passe</label>${passwordField("confirm-password","confirmation","new-password",{minLength:8})}
+ <label for="confirm-password">Confirmer le nouveau mot de passe</label>${passwordField("confirm-password","confirmation","new-password")}
  <button class="p password-submit">Enregistrer le mot de passe</button>
  ${provisional?'<button class="login-link" type="button" onclick="out()">Déconnexion</button>':""}
  </form>`;
@@ -62,11 +62,6 @@ function updatePasswordStrength(){
  if(indicator.hidden){
   delete indicator.dataset.level;
   label.textContent="";
-  return;
- }
- if(field.value.trim().length<8){
-  indicator.dataset.level="short";
-  label.textContent="Trop court · 8 caractères minimum";
   return;
  }
  if(typeof window.zxcvbn!=="function"){
@@ -128,7 +123,7 @@ function accountsView(){
  <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,"qualite_couture")}</select></label>
  <div><label for="account-temp-password">Mot de passe provisoire</label>${passwordField("account-temp-password","temporaryPassword","new-password",{placeholder:"Matricule par défaut",required:false})}</div>
  </div>
- <p class="mu">Pour un compte administrateur, choisissez un mot de passe provisoire d’au moins 8 caractères, différent du matricule.</p>
+ <p class="mu">Si le mot de passe provisoire est vide, le matricule sera utilisé. L’indicateur de robustesse reste informatif.</p>
  <p class="account-create-error" data-create-error role="alert" hidden></p>
  <div class="account-create-actions">
  <button type="button" data-create-cancel onclick="this.closest('dialog').close()">Annuler</button>
@@ -186,8 +181,8 @@ function showAccounts(offset=0){
  const last=Math.max(0,Math.ceil(matches.length/pageSize)-1);
  accountPage=Math.max(0,Math.min(last,accountPage+offset));
  $("#account-count").textContent=`${matches.length} compte${matches.length===1?"":"s"}`;
- $("#account-results").innerHTML=matches.length?`<table><thead><tr><th>Matricule</th><th>Nom</th><th>Département</th><th>Poste</th><th>Rôle</th><th>Statut</th><th>Actions</th></tr></thead>
- <tbody>${matches.slice(accountPage*pageSize,(accountPage+1)*pageSize).map(accountRow).join("")}</tbody></table>`:'<p class="account-empty">Aucun compte ne correspond aux filtres.</p>';
+ $("#account-results").innerHTML=matches.length?`<table class="mobile-records" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Matricule</th><th role="columnheader" scope="col">Nom</th><th role="columnheader" scope="col">Département</th><th role="columnheader" scope="col">Poste</th><th role="columnheader" scope="col">Rôle</th><th role="columnheader" scope="col">Statut</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+ <tbody role="rowgroup">${matches.slice(accountPage*pageSize,(accountPage+1)*pageSize).map(accountRow).join("")}</tbody></table>`:'<p class="account-empty">Aucun compte ne correspond aux filtres.</p>';
  $("#account-pagination").innerHTML=last?`<button onclick="showAccounts(-1)" ${accountPage===0?"disabled":""}>Précédent</button>
  <span>Page ${accountPage+1} sur ${last+1}</span><button onclick="showAccounts(1)" ${accountPage===last?"disabled":""}>Suivant</button>`:"";
 }
@@ -196,19 +191,18 @@ function accountRow(user){
  const editableRole=isAdmin()&&(qualityRoles.includes(user.role)||["emetteur","manager"].includes(user.role));
  const id=esc(user.id);
  const canToggle=me.r==="super_admin"&&user.role!=="super_admin";
- return `<tr><td><strong>${esc(user.matricule)}</strong></td><td>${esc(user.nom_complet)}</td><td>${esc(user.departement||"—")}</td><td>${esc(user.poste||"—")}</td>
- <td>${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(qualityRoles,user.role)}</select>`:accountRoles[user.role]}</td>
- <td><span class="account-status ${user.active?"active":"inactive"}">${user.active?"Actif":"Désactivé"}</span></td>
- <td><div class="account-actions account-row-actions">${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:"—"}</div></td></tr>`;
+ return `<tr role="row"><td role="cell" data-label="Matricule"><strong>${esc(user.matricule)}</strong></td><td role="cell" data-label="Nom">${esc(user.nom_complet)}</td><td role="cell" data-label="Département">${esc(user.departement||"—")}</td><td role="cell" data-label="Poste">${esc(user.poste||"—")}</td>
+ <td role="cell" data-label="Rôle">${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(qualityRoles,user.role)}</select>`:accountRoles[user.role]}</td>
+ <td role="cell" data-label="Statut"><span class="account-status ${user.active?"active":"inactive"}">${user.active?"Actif":"Désactivé"}</span></td>
+ <td role="cell" data-label="Actions"><div class="account-actions account-row-actions">${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:"—"}</div></td></tr>`;
 }
 const rhFields=["nom_complet","departement","poste"];
 function updateCreationPassword(form){
  const password=form.elements.temporaryPassword;
  const needsCustom=form.elements.role.value==="administrateur";
  const matricule=form.elements.matricule.value.trim().toUpperCase();
- password.required=needsCustom;
- password.placeholder=needsCustom?"Au moins 8 caractères":"Matricule par défaut";
- if(needsCustom&&password.value===matricule)password.value="";
+ password.required=false;
+ password.placeholder=needsCustom?"Mot de passe provisoire":"Matricule par défaut";
 }
 function accountMatriculeChanged(form){
  if(form.elements.role.value!=="administrateur")form.elements.temporaryPassword.value=form.elements.matricule.value.trim().toUpperCase();
@@ -303,8 +297,7 @@ async function resetAccountPassword(button,id){
  const choice=await Swal.fire({
   titleText:`Réinitialiser le mot de passe de ${user.nom_complet} ?`,
   input:"text",inputLabel:"Mot de passe provisoire",inputValue:user.matricule,
-  showCancelButton:true,confirmButtonText:"Réinitialiser",cancelButtonText:"Annuler",
-  inputValidator:value=>value&&value!==user.matricule&&value.trim().length<8?"Saisissez au moins 8 caractères ou utilisez le matricule.":undefined
+  showCancelButton:true,confirmButtonText:"Réinitialiser",cancelButtonText:"Annuler"
  });
  if(!choice.isConfirmed)return;
  button.disabled=true;
