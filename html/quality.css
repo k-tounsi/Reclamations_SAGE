@@ -659,6 +659,8 @@ body:has(.login-shell){background:#041f19}
 .page-heading .dashboard-welcome{margin:4px 0;color:#17654e;font-size:.94rem;overflow-wrap:anywhere}
 
 @media screen and (max-width:760px){
+ html,body,#app{max-width:100%;overflow-x:hidden}
+ .sc{max-width:100%;-webkit-overflow-scrolling:touch}
  .workspace main,.workspace .card,.toolbar label,.account-fields label{min-width:0}
  .workspace main,.workspace[data-view="list"] main{
   padding-inline-start:max(12px,env(safe-area-inset-left));
