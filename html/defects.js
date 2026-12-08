@@ -7,7 +7,7 @@ function defectsView(){
 async function loadDefects(){
  try{
   const catalog=await api("/api/defects");
-  if(tab!=="defects"||!isAdmin())return;
+  if(tab!=="versions"||!isAdmin())return;
   S.defectCatalog=catalog;
   drawDefects();
  }catch(error){failure(error)}
@@ -28,15 +28,14 @@ function drawDefects(){
   <label>Code<input name="code" value="${esc(d.code||"")}" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,19}" required ${editing?"readonly":""}></label>
   <label>Famille<select name="group" required><option value="">Sélectionner une famille</option>${opts(["Matière","Coupe"],d.group)}</select></label>
   <label>Libellé<input name="label" value="${esc(d.label||"")}" maxlength="200" required></label>
-  <label>Réaction<input name="reaction" value="${esc(d.reaction||"")}" maxlength="500"></label>
   <div class="claim-photo-controls"><button class="p" type="submit">Enregistrer</button>
   <button type="button" onclick="catalogEditor=null;drawDefects()">Annuler</button></div>
  </form>`:""}
- <div class="sc table-frame"><table><thead><tr><th>Code</th><th>Famille</th><th>Libellé</th><th>Réaction</th><th>Actions</th></tr></thead>
- <tbody>${rows.map(row=>`<tr><td>${esc(row.code)}</td><td>${esc(row.group)}</td><td>${esc(row.label)}</td><td>${esc(row.reaction)}</td>
- <td><div class="claim-photo-controls"><button type="button" data-code="${esc(row.code)}" onclick="editCatalogDefect(this.dataset.code)">Modifier</button>
+ <div class="sc table-frame"><table class="mobile-records"><thead><tr><th>Code</th><th>Famille</th><th>Libellé</th><th>Actions</th></tr></thead>
+ <tbody>${rows.map(row=>`<tr><td data-label="Code">${esc(row.code)}</td><td data-label="Famille">${esc(row.group)}</td><td data-label="Libellé">${esc(row.label)}</td>
+ <td data-label="Actions"><div class="claim-photo-controls"><button type="button" data-code="${esc(row.code)}" onclick="editCatalogDefect(this.dataset.code)">Modifier</button>
  <button type="button" data-code="${esc(row.code)}" onclick="deleteCatalogDefect(this)">Supprimer</button></div></td></tr>`).join("")||
- '<tr><td colspan="5">Aucun défaut disponible.</td></tr>'}</tbody></table></div></div>`;
+ '<tr><td class="mobile-record-empty" colspan="4">Aucun défaut disponible.</td></tr>'}</tbody></table></div></div>`;
 }
 
 function editCatalogDefect(code){

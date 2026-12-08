@@ -30,13 +30,13 @@ function exportPdfDossier(claim, occurrences, actions, photos) {
   const total = occurrences.reduce((sum, row) => sum + Number(row.quantite), 0);
   const facts = [
     ["Projet", claim.projet], ["Statut", status], ["Criticité", "Critique"],
-    ["Émise le", formatDate(claim.date_emission)], ["Coiffe", claim.type_coiffe], ["Version", claim.version],
-    ["Ligne", claim.ligne], ["Équipe", claim.equipe],
+    ["Émise le", formatDate(claim.date_emission)], ["Ligne / Coiffe", [claim.ligne, claim.type_coiffe].filter(Boolean).join(" · ")], ["Version", claim.version],
+    ["Équipe", claim.equipe],
     ["Émetteur", `${claim.emitter_name} (${claim.emitter_matricule})`],
     ["Heure de détection", claim.heure_detection], ["Famille du défaut", claim.type_defaut],
     ["Défaut", displayDefect], ["Quantité initiale", claim.quantite_initiale],
     ["Total des pièces non conformes", total],
-    ["Occurrence", `N° ${claim.occurrence_number ?? 1} sur ${claim.occurrence_total ?? 1}`]
+    ["Nombre d’occurrences", Math.max(1, occurrences.length)]
   ];
   const table = (columns, rows) => !rows.length ? "<p>—</p>" :
     `<table><thead><tr>${columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -50,7 +50,7 @@ function exportPdfDossier(claim, occurrences, actions, photos) {
    <header><img src="file://${LOGO}" alt="SAGE"><div><h1>Réclamation ${ref}</h1><p>${escapeHtml(formatDate(new Date()))}</p></div></header>
    <dl class="pdf-claim-facts">${facts.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>
    ${claim.commentaires ? `<h2>Commentaires</h2><p>${escapeHtml(claim.commentaires)}</p>` : ""}${photosHtml}
-   <h2>Relevés d’occurrence</h2>${table(["Date", "Source", "Quantité"], occurrences.map((row) => [formatDate(row.date_heure), row.source, row.quantite]))}
+   <h2>Relevés d’occurrence</h2>${table(["Occurrence", "Date", "Source", "Quantité"], occurrences.map((row) => [row.number, formatDate(row.date_heure), row.source, row.quantite]))}
    <h2>Actions de traitement</h2>${table(["Type", "Description", "Pilote", "Mise en place", "Statut"], actions.map((row) => [row.type_action, row.description, row.responsable, formatDate(row.date_mise_en_place), row.statut]))}
   </td></tr></tbody></table>`;
 }
@@ -81,19 +81,13 @@ async function sendCriticalClaimEmail(pool, claimId, { update = false, occurrenc
   if (!host || !port || !user || !password) throw new Error("Configuration SMTP incomplète.");
   const { rows: [claim] } = await pool.query(
     `SELECT r.*, emitter.nom_complet AS emitter_name, emitter.matricule AS emitter_matricule,
-       assignee.nom_complet AS assignee_name,
-       (SELECT COUNT(*)::int FROM reclamations x WHERE x.id<=r.id
-        AND (x.projet,x.type_coiffe,x.version,x.ligne,x.equipe,x.code_defaut)=
-            (r.projet,r.type_coiffe,r.version,r.ligne,r.equipe,r.code_defaut)) AS occurrence_number,
-       (SELECT COUNT(*)::int FROM reclamations x
-        WHERE (x.projet,x.type_coiffe,x.version,x.ligne,x.equipe,x.code_defaut)=
-              (r.projet,r.type_coiffe,r.version,r.ligne,r.equipe,r.code_defaut)) AS occurrence_total
+       assignee.nom_complet AS assignee_name
      FROM reclamations r JOIN users_roles emitter ON emitter.id=r.created_by
      LEFT JOIN users_roles assignee ON assignee.id=r.pris_en_charge_par WHERE r.id=$1`, [claimId]
   );
   if (!claim) throw new Error(`Réclamation ${claimId} introuvable pour l’alerte mail.`);
   const [occurrencesResult, actionsResult, photosResult] = await Promise.all([
-    pool.query("SELECT id,date_heure,source,quantite FROM occurrences_log WHERE reclamation_id=$1 ORDER BY date_heure,id", [claimId]),
+    pool.query("SELECT id,date_heure,source,quantite,(ROW_NUMBER() OVER (ORDER BY id))::int AS number FROM occurrences_log WHERE reclamation_id=$1 ORDER BY date_heure,id", [claimId]),
     pool.query("SELECT type_action,description,responsable,date_mise_en_place,statut FROM actions_capa WHERE reclamation_id=$1 ORDER BY date_mise_en_place,id", [claimId]),
     pool.query("SELECT mime_type,content,annotations_json FROM reclamation_photos WHERE reclamation_id=$1 ORDER BY position", [claimId])
   ]);
@@ -120,7 +114,7 @@ async function sendCriticalClaimEmail(pool, claimId, { update = false, occurrenc
     subject: `${testMode ? "[TEST] " : ""}⚠️ Criticité critique · ${reference} · ${claim.projet}`,
     ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
     text: `${testMode ? "[TEST] COURRIEL DE TEST\n\n" : ""}${update ? `Mise à jour de la réclamation critique ${reference}. ` : `La réclamation ${reference} est en criticité critique. `}${occurrenceText}Projet: ${claim.projet}. Défaut: ${defect}. Émetteur: ${claim.emitter_name} (${claim.emitter_matricule}). Le PDF complet et actualisé est joint.`,
-    html: `<div style="margin:0;background:#f2f6f3;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#183a2e"><div style="max-width:680px;margin:auto;background:#fff;border:1px solid #dce8e1;border-radius:16px;overflow:hidden">${testMode?'<div style="background:#fff2cc;color:#755500;padding:10px 20px;text-align:center;font-size:12px;font-weight:700;letter-spacing:1px">TEST · COURRIEL DE TEST</div>':""}<div style="background:${GREEN};padding:24px 30px;color:#fff"><div style="font-size:12px;letter-spacing:1.3px;opacity:.85">SAGE TUNISIA · QUALITÉ</div><h1 style="font-size:23px;margin:12px 0 4px">${update ? "Mise à jour de l’alerte critique" : "Alerte de criticité"}</h1><div style="font-size:15px">Réclamation ${escapeHtml(reference)} · ${escapeHtml(claim.projet)}</div></div><div style="padding:25px 30px"><div style="display:inline-block;padding:7px 12px;border-radius:999px;background:#fde9e9;color:#a1262e;font-weight:700">CRITIQUE</div><p style="font-size:15px;line-height:1.55">${update ? "Un nouveau relevé a été ajouté à cette réclamation en criticité critique. Le dossier complet actualisé est joint." : "Une réclamation qualité est en criticité critique. Le dossier complet et son export PDF sont joints à ce message."}</p>${updateNotice}<table role="presentation" style="width:100%;border-collapse:collapse;margin-top:18px">${row("Référence", reference)}${row("Projet", claim.projet)}${row("Statut", claim.statut)}${row("Criticité", "Critique")}${row("Défaut", defect)}${row("Coiffe / version", `${claim.type_coiffe} · ${claim.version}`)}${row("Ligne / équipe", `${claim.ligne} · ${claim.equipe}`)}${row("Émetteur", `${claim.emitter_name} (${claim.emitter_matricule})`)}${row("Émise le", formatDate(claim.date_emission))}${row("Quantité initiale / total", `${claim.quantite_initiale} / ${total}`)}</table><p style="margin:22px 0 0;color:#52675e">Consultez le PDF joint pour les relevés, les actions, les commentaires et les photos du dossier.</p></div><div style="background:#f7faf8;border-top:1px solid #e2ece6;padding:18px 30px;text-align:center"><img src="cid:sage-logo" alt="SAGE" style="width:115px;height:auto;display:block;margin:0 auto 8px"><div style="font-size:11px;color:#71837a">Message automatique · Système de gestion des réclamations qualité</div></div></div></div>`,
+    html: `<div style="margin:0;background:#f2f6f3;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#183a2e"><div style="max-width:680px;margin:auto;background:#fff;border:1px solid #dce8e1;border-radius:16px;overflow:hidden">${testMode?'<div style="background:#fff2cc;color:#755500;padding:10px 20px;text-align:center;font-size:12px;font-weight:700;letter-spacing:1px">TEST · COURRIEL DE TEST</div>':""}<div style="background:${GREEN};padding:24px 30px;color:#fff"><div style="font-size:12px;letter-spacing:1.3px;opacity:.85">SAGE TUNISIA · QUALITÉ</div><h1 style="font-size:23px;margin:12px 0 4px">${update ? "Mise à jour de l’alerte critique" : "Alerte de criticité"}</h1><div style="font-size:15px">Réclamation ${escapeHtml(reference)} · ${escapeHtml(claim.projet)}</div></div><div style="padding:25px 30px"><div style="display:inline-block;padding:7px 12px;border-radius:999px;background:#fde9e9;color:#a1262e;font-weight:700">CRITIQUE</div><p style="font-size:15px;line-height:1.55">${update ? "Un nouveau relevé a été ajouté à cette réclamation en criticité critique. Le dossier complet actualisé est joint." : "Une réclamation qualité est en criticité critique. Le dossier complet et son export PDF sont joints à ce message."}</p>${updateNotice}<table role="presentation" style="width:100%;border-collapse:collapse;margin-top:18px">${row("Référence", reference)}${row("Projet", claim.projet)}${row("Statut", claim.statut)}${row("Criticité", "Critique")}${row("Défaut", defect)}${row("Ligne / Coiffe", [claim.ligne, claim.type_coiffe].filter(Boolean).join(" · "))}${row("Version", claim.version)}${row("Équipe", claim.equipe)}${row("Émetteur", `${claim.emitter_name} (${claim.emitter_matricule})`)}${row("Émise le", formatDate(claim.date_emission))}${row("Quantité initiale / total", `${claim.quantite_initiale} / ${total}`)}</table><p style="margin:22px 0 0;color:#52675e">Consultez le PDF joint pour les relevés, les actions, les commentaires et les photos du dossier.</p></div><div style="background:#f7faf8;border-top:1px solid #e2ece6;padding:18px 30px;text-align:center"><img src="cid:sage-logo" alt="SAGE" style="width:115px;height:auto;display:block;margin:0 auto 8px"><div style="font-size:11px;color:#71837a">Message automatique · Système de gestion des réclamations qualité</div></div></div></div>`,
     attachments: [
       { filename: `${reference}-reclamation-critique.pdf`, content: pdf, contentType: "application/pdf" },
       { filename: "sage-logo.png", path: LOGO, cid: "sage-logo" }

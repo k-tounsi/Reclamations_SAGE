@@ -7,7 +7,6 @@ const dashboardDay=value=>Date.parse(dashboardDayFormat.format(new Date(value))+
 const dashboardDayMs=86400000;
 
 function dash(){
- const projects=[...new Set([...PROJ,...S.recs.map(claim=>claim.projet)])];
  return `<div class="dashboard">
   <section class="card dashboard-controls">
    <div class="dashboard-filters">
@@ -15,7 +14,7 @@ function dash(){
      ${[[14,"14 jours"],[30,"30 jours"],[90,"90 jours"],[0,"Tout l’historique"]].map(([days,label])=>`<option value="${days}" ${dashboardFilters.days===days?"selected":""}>${label}</option>`).join("")}
     </select></label>
     <label>Projet<select id="dashboard-project" onchange="updateDashboard()"><option value="">Tous les projets</option>
-     ${opts(projects,dashboardFilters.project)}</select></label>
+     ${opts(PROJ,dashboardFilters.project)}</select></label>
    </div>
    ${canExportClaims()?`<form class="dashboard-export" aria-label="Extraction par projet" onsubmit="event.preventDefault();exportClaimsPdf(null,this.elements.project.value)">
     <label>Extraction par projet<select name="project" required><option value="">Sélectionner un projet</option>${opts(PROJ)}</select></label>
@@ -169,7 +168,7 @@ function dashboardProjects(projects){
  const max=Math.max(1,...projects.map(([,total])=>total));
  return `<p class="dashboard-chart-caption">Somme des quantités relevées sur les dossiers de la sélection</p>
  <ul class="dashboard-project-bars">${projects.map(([project,total])=>`<li>
-  <button type="button" data-project="${esc(project)}" onclick="updateDashboard(this.dataset.project)" aria-label="Filtrer sur le projet ${esc(project)}">
+  <button type="button" ${PROJ.includes(project)?"":"disabled"} data-project="${esc(project)}" onclick="updateDashboard(this.dataset.project)" aria-label="Filtrer sur le projet ${esc(project)}">
    <span>${esc(project)}</span><strong>${dashboardCount.format(total)}</strong>
    <span class="dashboard-project-track" aria-hidden="true"><i style="width:${100*total/max}%"></i></span>
   </button>

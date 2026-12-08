@@ -1,7 +1,5 @@
-const PROJECTS = ["P6 Forvia", "CR3 AR Adient", "Panda", "J4U", "SK316 / SK336"];
-const COVERS = ["Assise Avant", "Dossier Arrière", "Appui-tête", "Bourrelet latéral"];
-const VERSIONS = ["Cuir Noir", "Tissu Sport", "Alcantara Gris", "TEP Standard"];
-const LINES = ["SA/FSB/DAV", "CA/FSC/CAV", "SP/RSB/DAR", "CP/RSC/CAR"];
+const PROJECTS = ["JFU", "CR3", "AUDI", "P6", "P7", "Panda", "Skoda 336", "Skoda 316", "965"];
+const LINE_COVERS = ["SA/FSB/DAV", "CA/FSC/CAV", "SP/RSB/DAR", "CP/RSC/CAR"];
 const TEAMS = ["Équipe A", "Équipe B", "Équipe C"];
 const { defects } = require("./cutting-defects.json");
 const defectsByCode = new Map(defects.map((defect) => [defect.code, defect]));
@@ -15,6 +13,10 @@ function isChoice(value, choices) {
 
 function isText(value, maxLength) {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+}
+
+function isVersionName(value) {
+  return isText(value, 100) && !/[\x00-\x1f\x7f]/.test(value);
 }
 
 function findDefect(code) {
@@ -47,9 +49,8 @@ function validateClaimContext(body) {
   return Boolean(
     body &&
       isChoice(body.projet, PROJECTS) &&
-      isChoice(body.type_coiffe, COVERS) &&
-      isChoice(body.version, VERSIONS) &&
-      isChoice(body.ligne, LINES) &&
+      isVersionName(body.version) &&
+      isChoice(body.ligne, LINE_COVERS) &&
       isChoice(body.equipe, TEAMS)
   );
 }
@@ -79,6 +80,8 @@ function parseDate(value) {
 }
 
 module.exports = {
+  PROJECTS,
+  LINE_COVERS,
   validateClaimContext,
   isDefectCode,
   MAX_CLAIM_PHOTOS,
@@ -89,6 +92,7 @@ module.exports = {
   findDefect,
   isChoice,
   isText,
+  isVersionName,
   parseDate,
   validateClaim
 };

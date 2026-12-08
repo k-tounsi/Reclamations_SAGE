@@ -11,11 +11,14 @@ const { Pool } = require("pg");
 const { lookupEmployee } = require("./rh");
 const defectCatalog = require("./cutting-defects.json");
 const {
+  PROJECTS,
+  LINE_COVERS,
   ACTION_STATUSES,
   ACTION_TYPES,
   isDefectCode,
   isChoice,
   isText,
+  isVersionName,
   parseDate,
   validateClaim,
   validateClaimContext,
@@ -34,6 +37,7 @@ const QUALITY_ROLES = ["qualite_couture", "qualite_coupe"];
 const LEGACY_ROLES = ["emetteur", "manager"];
 const CUTTING_ROLES = ["qualite_coupe", "administrateur", "super_admin"];
 const ADMIN_ROLES = ["administrateur", "super_admin"];
+const CLAIM_CREATOR_ROLES = ["qualite_couture", "emetteur", ...ADMIN_ROLES];
 const CLAIM_VIEW_ROLES = [...QUALITY_ROLES, ...LEGACY_ROLES, "administrateur", "super_admin"];
 const MANAGED_ROLES = [...QUALITY_ROLES, ...LEGACY_ROLES, "administrateur"];
 const USER_FIELDS = "id, matricule, nom_complet, departement, poste, email, role, active";
@@ -219,15 +223,8 @@ async function queryState(user) {
   const owner = [user.id];
   const [claims, occurrences, actions, audits, catalog] = await Promise.all([
     pool.query(
-      `WITH recurrence AS (
-         SELECT id, (ROW_NUMBER() OVER (occurrence_group ORDER BY id))::int AS occurrence_number,
-                (COUNT(*) OVER occurrence_group)::int AS occurrence_total
-         FROM reclamations r
-         WINDOW occurrence_group AS (PARTITION BY projet, type_coiffe, version, ligne, equipe, ${claimDefectKey})
-       )
-       SELECT r.id, r.created_by, projet, type_coiffe, version, ligne, equipe, detecte_par,
+      `SELECT r.id, r.created_by, projet, type_coiffe, version, ligne, equipe, detecte_par,
               emitter.nom_complet AS emitter_name, emitter.matricule AS emitter_matricule,
-              occurrence_number, occurrence_total,
               to_char(heure_detection, 'HH24:MI') AS heure_detection,
               date_emission, type_defaut, categorie, code_defaut, quantite_initiale, criticite, defect_reaction,
               r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut, treatment_submitted_at,
@@ -246,12 +243,13 @@ async function queryState(user) {
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'position', p.position, 'annotations_json', p.annotations_json
               ) ORDER BY p.position) FROM reclamation_photos p WHERE p.reclamation_id = r.id), '[]') AS photos
-       FROM reclamations r JOIN recurrence USING (id)
+       FROM reclamations r
        JOIN users_roles emitter ON emitter.id = r.created_by
        WHERE ${scope} ORDER BY r.id`, owner
     ),
     pool.query(
-      `SELECT reclamation_id AS rid, date_heure AS t, source AS src, quantite AS q
+      `SELECT reclamation_id AS rid, date_heure AS t, source AS src, quantite AS q,
+              (ROW_NUMBER() OVER (PARTITION BY reclamation_id ORDER BY id))::int AS number
        FROM occurrences_log WHERE reclamation_id IN (${visibleIds})
        ORDER BY date_heure, id`, owner
     ),
@@ -270,8 +268,14 @@ async function queryState(user) {
     ),
     readDefectCatalog()
   ]);
+  const occurrenceCounts = new Map();
+  for (const { rid } of occurrences.rows) {
+    occurrenceCounts.set(rid, (occurrenceCounts.get(rid) ?? 0) + 1);
+  }
   return {
     defectCatalog: catalog,
+    projects: PROJECTS,
+    lineCovers: LINE_COVERS,
     recs: claims.rows.map(({ legacy_photo, photos, ...claim }) => {
       const images = photos.map(photo => ({
         ...photo,
@@ -280,7 +284,8 @@ async function queryState(user) {
       if (!images.length && legacy_photo) {
         images.push({ photo_url: `/api/reclamations/${claim.id}/photo`, annotations_json: claim.annotations_json });
       }
-      return { ...claim, photos: images, photo_url: images[0]?.photo_url ?? null };
+      const count = occurrenceCounts.get(claim.id) ?? 1;
+      return { ...claim, occurrence_number: count, occurrence_total: count, photos: images, photo_url: images[0]?.photo_url ?? null };
     }),
     occ: occurrences.rows,
     act: actions.rows,
@@ -589,23 +594,23 @@ app.post("/api/defects", authenticate, requireRole(...ADMIN_ROLES), saveDefect);
 app.patch("/api/defects/:code", authenticate, requireRole(...ADMIN_ROLES), saveDefect);
 
 async function saveDefect(request, response) {
-  const { code: newCode, group, label, reaction = "" } = request.body || {};
+  const { code: newCode, group, label, reaction } = request.body || {};
   const code = request.params.code ?? (typeof newCode === "string" ? newCode.trim().toUpperCase() : "");
   if (!isChoice(group, ["Matière", "Coupe"])) throw httpError(400, "Sélectionnez la famille Matière ou Coupe.");
   if (!isDefectCode(code) || !isText(label, 200) ||
-      typeof reaction !== "string" || reaction.length > 500) {
+      (reaction !== undefined && (typeof reaction !== "string" || reaction.length > 500))) {
     throw httpError(400, "Vérifiez le code, le libellé et la réaction du défaut.");
   }
-  const values = [code, group, label.trim(), reaction.trim()];
+  const values = [code, group, label.trim(), reaction?.trim() ?? null];
   if (request.params.code) {
     const result = await pool.query(
-      'UPDATE defect_catalog SET "group" = $2, label = $3, reaction = $4 WHERE code = $1 AND active', values
+      'UPDATE defect_catalog SET "group" = $2, label = $3, reaction = COALESCE($4, reaction) WHERE code = $1 AND active', values
     );
     if (!result.rowCount) throw httpError(404, "Défaut introuvable.");
     return response.status(204).end();
   }
   const result = await pool.query(
-    'INSERT INTO defect_catalog (code, "group", label, reaction) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', values
+    'INSERT INTO defect_catalog (code, "group", label, reaction) VALUES ($1,$2,$3,COALESCE($4, \'\')) ON CONFLICT DO NOTHING', values
   );
   if (!result.rowCount) throw httpError(409, "Ce code de défaut est déjà utilisé.");
   response.status(201).json({ code });
@@ -700,28 +705,84 @@ app.post("/api/critical-claim-alerts/:id/ack", authenticate, requireRole(...ADMI
   response.status(204).end();
 });
 
-app.get("/api/reclamations/occurrence-count", authenticate, requireRole("qualite_couture", "emetteur", ...ADMIN_ROLES), async (request, response) => {
+app.get("/api/versions", authenticate, requireRole(...CLAIM_CREATOR_ROLES), async (_request, response) => {
+  const { rows } = await pool.query(
+    "SELECT id, project, name FROM project_versions WHERE project = ANY($1::text[]) ORDER BY name, project", [PROJECTS]
+  );
+  response.set("Cache-Control", "no-store").json(rows);
+});
+
+function versionFields(body) {
+  const { project } = body || {};
+  const name = typeof body?.name === "string" ? body.name.trim() : null;
+  if (!isChoice(project, PROJECTS) || !isVersionName(name)) {
+    throw httpError(400, "Sélectionnez un projet et renseignez un nom de version valide.");
+  }
+  return [project, name];
+}
+
+function versionId(id) {
+  if (!/^\d{1,18}$/.test(id)) throw httpError(400, "Identifiant de version invalide.");
+  return id;
+}
+
+app.post("/api/versions", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+  const { rows: [version] } = await pool.query(
+    "INSERT INTO project_versions (project, name) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, project, name",
+    versionFields(request.body)
+  );
+  if (!version) throw httpError(409, "Cette version existe déjà pour ce projet.");
+  response.status(201).json(version);
+});
+
+app.patch("/api/versions/:id", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+  const id = versionId(request.params.id);
+  const fields = versionFields(request.body);
+  try {
+    const { rows: [version] } = await pool.query(
+      "UPDATE project_versions SET project = $1, name = $2 WHERE id = $3 RETURNING id, project, name",
+      [...fields, id]
+    );
+    if (!version) throw httpError(404, "Version introuvable.");
+    response.json(version);
+  } catch (error) {
+    if (error.code === "23505") throw httpError(409, "Cette version existe déjà pour ce projet.");
+    throw error;
+  }
+});
+
+async function requireProjectVersion(db, { projet, version }) {
+  const { rowCount } = await db.query(
+    "SELECT 1 FROM project_versions WHERE project = $1 AND name = $2 FOR SHARE", [projet, version]
+  );
+  if (!rowCount) throw httpError(400, "Sélectionnez une version disponible pour ce projet.");
+}
+
+app.get("/api/reclamations/occurrence-count", authenticate, requireRole(...CLAIM_CREATOR_ROLES), async (request, response) => {
   const context = request.query;
   if (!validateClaimContext(context) || !isDefectCode(context.code_defaut)) {
     throw httpError(400, "Contexte de réclamation invalide.");
   }
-  const { projet, type_coiffe, version, ligne, equipe, code_defaut } = context;
+  await requireProjectVersion(pool, context);
+  const { projet, version, ligne, equipe, code_defaut } = context;
   const { rows: [result] } = await pool.query(
     `SELECT COUNT(*)::int AS count FROM reclamations r
      WHERE (projet, type_coiffe, version, ligne, equipe) = ($1,$2,$3,$4,$5)
-       AND ${claimDefectKey} = $6`, [projet, type_coiffe, version, ligne, equipe, code_defaut]
+       AND ${claimDefectKey} = $6`, [projet, "", version, ligne, equipe, code_defaut]
   );
   response.set("Cache-Control", "no-store").json(result);
 });
 
-app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emetteur", ...ADMIN_ROLES), parsePhotoJson, async (request, response, next) => {
+app.post("/api/reclamations", authenticate, requireRole(...CLAIM_CREATOR_ROLES), parsePhotoJson, async (request, response, next) => {
   try {
     if (Number.isInteger(request.body?.quantite_initiale) && request.body.quantite_initiale < 5) {
       throw httpError(400, "La réclamation exige au moins 5 pièces non conformes.");
     }
     if (!validateClaim(request.body, isDefectCode)) throw httpError(400, "Les champs de la réclamation sont invalides.");
-    const claim = request.body;
+    // Historical claims retain their separate cover value for recurrence reporting.
+    const claim = { ...request.body, type_coiffe: "" };
     const result = await transaction(async (client) => {
+      await requireProjectVersion(client, claim);
       const { rows: [defect] } = await client.query(
         'SELECT code, "group", label, reaction FROM defect_catalog WHERE code = $1 AND active FOR SHARE',
         [claim.code_defaut]

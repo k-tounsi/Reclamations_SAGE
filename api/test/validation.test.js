@@ -5,14 +5,13 @@ const path = require("node:path");
 const { parseDate, validateClaim } = require("../src/validation");
 
 const validClaim = {
-  projet: "P6 Forvia",
-  type_coiffe: "Assise Avant",
+  projet: "P6",
   version: "Cuir Noir",
   ligne: "SA/FSB/DAV",
   equipe: "Équipe A",
   heure_detection: "10:30",
   code_defaut: "DC1",
-  quantite_initiale: 2,
+  quantite_initiale: 5,
   photo_url: null,
   annotations_json: [[25, 50]],
   commentaires: ""
@@ -22,9 +21,11 @@ test("accepts a complete claim and its bounded annotation", () => {
   assert.equal(validateClaim(validClaim), true);
 });
 
-test("accepts the four production codes and rejects old line labels for new claims", () => {
+test("accepts only the four production codes for new claims", () => {
   for (const ligne of ["SA/FSB/DAV", "CA/FSC/CAV", "SP/RSB/DAR", "CP/RSC/CAR"]) assert.equal(validateClaim({ ...validClaim, ligne }), true);
-  assert.equal(validateClaim({ ...validClaim, ligne: "Ligne 1" }), false);
+  for (const ligne of ["Ligne 1", "Assise Avant", "Dossier Arrière", "Appui-tête", "Bourrelet latéral"]) {
+    assert.equal(validateClaim({ ...validClaim, ligne }), false);
+  }
 });
 
 test("rejects unknown defect codes, invalid quantities and out-of-image annotations", () => {

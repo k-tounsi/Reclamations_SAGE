@@ -123,9 +123,23 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   });
   assert.equal(managerCreate.status, 403);
 
+  const versionAdmin = await login("AD001", "AdminFixturePassword");
+  const addVersion = (cookie, project, name) =>
+    request("/api/versions", { method: "POST", cookie, body: { project, name } });
+  assert.equal((await addVersion(coutureLogin.cookie, "P6", "Cuir Noir")).status, 403);
+  assert.equal((await addVersion(versionAdmin.cookie, "P6 Forvia", "Cuir Noir")).status, 400);
+  assert.equal((await addVersion(versionAdmin.cookie, "P6", " Cuir Noir ")).status, 201);
+  assert.equal((await addVersion(versionAdmin.cookie, "P6", "cuir noir")).status, 409);
+  assert.equal((await addVersion(versionAdmin.cookie, "P6", "Tissu Sport")).status, 201);
+  assert.equal((await addVersion(versionAdmin.cookie, "Panda", "Cuir Noir")).status, 201);
+  assert.equal((await request("/api/versions", { cookie: managerLogin.cookie })).status, 403);
+  const versions = await request("/api/versions", { cookie: coutureLogin.cookie });
+  assert.equal(versions.status, 200);
+  assert.deepEqual((await versions.json()).filter(version => version.project === "Panda").map(({ project, name }) => ({ project, name })),
+    [{ project: "Panda", name: "Cuir Noir" }]);
+
   const claimBody = {
-      projet: "P6 Forvia",
-      type_coiffe: "Assise Avant",
+      projet: "P6",
       version: "Cuir Noir",
       ligne: "SA/FSB/DAV",
       equipe: "Équipe A",
@@ -134,10 +148,16 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
       code_defaut: "DC1",
       type_defaut: "Valeur ignorée",
       categorie: "Valeur ignorée",
-      quantite_initiale: 2,
+      quantite_initiale: 5,
       annotations_json: [],
       commentaires: ""
   };
+  const unrelatedVersion = await request("/api/reclamations", {
+    cookie: coutureLogin.cookie, method: "POST",
+    body: { ...claimBody, projet: "Panda", version: "Tissu Sport" }
+  });
+  assert.equal(unrelatedVersion.status, 400);
+
   const firstPhoto = { photo_url: "data:image/png;base64,AQID", annotations_json: [[20, 42]] };
   const secondPhoto = { photo_url: "data:image/jpeg;base64,BAUG" };
   const overflow = await request("/api/reclamations", {
@@ -154,6 +174,7 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   const savedDefect = stateAfterCreation.recs.find(claim => claim.id === claimId);
   assert.equal(savedDefect.code_defaut, "DC1");
   assert.equal(savedDefect.ligne, "SA/FSB/DAV");
+  assert.equal(savedDefect.type_coiffe, "");
   assert.equal(savedDefect.detecte_par, "QC001 (QC001)");
   assert.equal(savedDefect.heure_detection, "10:30");
   assert.equal(savedDefect.photos.length, 2);
@@ -470,16 +491,20 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   const filtered = await request("/api/activity?actor=QP001&type=action.status", { cookie: admin.cookie }).then(result => result.json());
   assert.equal(filtered.entries.length, 3);
   assert.ok(filtered.entries.every(entry => entry.actor_matricule === "QP001" && entry.event_type === "action.status"));
-  const context = Object.fromEntries(["projet","type_coiffe","version","ligne","equipe","code_defaut"].map(key => [key, claimBody[key]]));
+  const context = Object.fromEntries(["projet","version","ligne","equipe","code_defaut"].map(key => [key, claimBody[key]]));
   const occurrencePath = "/api/reclamations/occurrence-count?" + new URLSearchParams(context);
   const previewCount = async () => (await request(occurrencePath, { cookie: coutureLogin.cookie }).then(result => result.json())).count;
   assert.equal(await previewCount(), 2);
-  const firstMatch = (await view(coutureLogin.cookie)).recs.find(row => row.id === claimId);
+  const firstState = await view(coutureLogin.cookie);
+  const firstMatch = firstState.recs.find(row => row.id === claimId);
+  const firstReadings = firstState.occ.filter(row => row.rid === claimId);
   const secondMatch = (await view(otherCouture.cookie)).recs.find(row => row.id === otherId);
-  assert.deepEqual([firstMatch.occurrence_number, firstMatch.occurrence_total], [1, 2]);
-  assert.deepEqual([secondMatch.occurrence_number, secondMatch.occurrence_total], [2, 2]);
+  assert.equal(firstMatch.occurrence_total, firstReadings.length);
+  assert.deepEqual(firstReadings.map(row => row.number).sort((a, b) => a - b),
+    firstReadings.map((_, index) => index + 1));
+  assert.equal(secondMatch.occurrence_total, 1);
   for (const difference of [
-    { projet: "Panda" }, { type_coiffe: "Dossier Arrière" }, { version: "Tissu Sport" },
+    { projet: "Panda" }, { version: "Tissu Sport" },
     { ligne: "CA/FSC/CAV" }, { equipe: "Équipe B" }, { code_defaut: "DM1" }
   ]) {
     const variant = await request("/api/reclamations", {
@@ -601,10 +626,16 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   assert.equal((await request("/api/defects", {
     method: "POST", cookie, body: { ...catalogueDefect, code: "TEST-INVALID", group: "Autre" }
   })).status, 400);
+  assert.equal((await request("/api/versions", {
+    method: "POST", cookie, body: { project: "P6", name: "Version super admin" }
+  })).status, 201);
+  await pool.query(
+    "INSERT INTO project_versions (project, name) VALUES ('P6', 'Cuir Noir') ON CONFLICT DO NOTHING"
+  );
   const claimInput = {
-    projet: "P6 Forvia", type_coiffe: "Assise Avant", version: "Cuir Noir",
+    projet: "P6", version: "Cuir Noir",
     ligne: "SA/FSB/DAV", equipe: "Équipe A", heure_detection: "10:30",
-    code_defaut: catalogueDefect.code, quantite_initiale: 1, criticite: "critique"
+    code_defaut: catalogueDefect.code, quantite_initiale: 5, criticite: "critique"
   };
   const emit = body => request("/api/reclamations", { method: "POST", cookie: emitter.cookie, body });
   assert.equal((await emit({ ...claimInput, criticite: "inconnue" })).status, 400);

@@ -232,3 +232,15 @@ ALTER TABLE claim_notifications ADD CONSTRAINT claim_notifications_kind_check
 
 CREATE INDEX IF NOT EXISTS idx_claim_notifications_unseen
     ON claim_notifications (recipient_id, id) WHERE seen_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS project_versions (
+    project TEXT NOT NULL,
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+    PRIMARY KEY (project, name)
+);
+
+ALTER TABLE project_versions ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE UNIQUE INDEX IF NOT EXISTS project_versions_id_idx ON project_versions (id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS project_versions_unique_name
+    ON project_versions (project, lower(name));

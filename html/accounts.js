@@ -35,7 +35,7 @@ function passwordChangeForm(provisional){
  </div>
  <label for="confirm-password">Confirmer le nouveau mot de passe</label>${passwordField("confirm-password","confirmation","new-password")}
  <button class="p password-submit">Enregistrer le mot de passe</button>
- ${provisional?'<button class="login-link" type="button" onclick="out()">Déconnexion</button>':""}
+ ${provisional?`<button class="login-link icon-button-label" type="button" onclick="out()">${loginIcon("exit")} Déconnexion</button>`:""}
  </form>`;
 }
 function bindPasswordStrength(){
