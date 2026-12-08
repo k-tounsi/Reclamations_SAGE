@@ -107,10 +107,15 @@ async function lookupEmployee(matricule) {
         matricule,
         nom_complet: employee.fullName || "",
         departement: employee.department?.name || "",
-        poste: employee.jobTitle?.title || ""
+        poste: employee.jobTitle?.title || "",
+        email: [employee.email, employee.emailAddress, employee.mail]
+          .find((value) => typeof value === "string" && value.trim())?.trim() || null
       };
       if (![profile.nom_complet, profile.departement, profile.poste].every((value) => isText(value, 150))) {
         throw new RhLookupError(422, "La fiche Sage RH doit contenir un nom, un département et un poste valides.");
+      }
+      if (profile.email && (profile.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email))) {
+        profile.email = null;
       }
       return profile;
     }

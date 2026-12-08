@@ -1,5 +1,5 @@
 let notificationPending=false;
-const mayReceiveNotifications=()=>Boolean(me&&!me.mustChangePassword&&["administrateur","coupe","couture","emetteur","manager"].includes(me.r));
+const mayReceiveNotifications=()=>Boolean(me&&!me.mustChangePassword&&["administrateur","super_admin","coupe","couture","emetteur","manager"].includes(me.r));
 
 function playCriticalAlert(){
  const context=actionStatusAudio;
@@ -45,7 +45,16 @@ function describeClaimNotification(task){
    message:reading+reason,icon:critical?"error":"info",claimId:task.claim_id,kind:task.kind,
    ackUrl:`/api/claim-notifications/${task.id}/ack`};
  }
+ if(task.kind==="claim_assignment_offer"){
+  const {assignerName,assignerMatricule,offerId}=task.details??{};
+  return {title:"Proposition de prise en charge",message:`${assignerName||"Un administrateur"} (${assignerMatricule||"—"}) vous a affecté la réclamation ${reference}. Acceptez-vous de la traiter ?`,icon:"info",claimId:task.claim_id,kind:task.kind,offerId};
+ }
+ if(task.kind==="claim_assignment_rejected"){
+  const {recipientName,recipientMatricule,reason}=task.details??{};
+  return {title:"Affectation refusée",message:`${recipientName||"Le destinataire"} (${recipientMatricule||"—"}) a refusé la prise en charge de ${reference}. Motif : ${reason||"Non précisé"}`,icon:"warning",claimId:task.claim_id,kind:task.kind,ackUrl:`/api/claim-notifications/${task.id}/ack`};
+ }
  const messages={
+  new_claim:["Nouvelle réclamation à prendre en charge",`Une nouvelle réclamation ${reference} est disponible. Consultez-la et prenez-la en charge si vous le souhaitez.`,"info"],
   review_requested:["Traitement à évaluer",`Les actions de ${reference} sont prêtes. Jugez leur efficacité dans le dossier.`,"info"],
   action_rejected:["Action à reprendre",`L’émetteur a jugé non efficace l’action « ${task.action_description} » de ${reference}. Elle est de nouveau en cours.`,"warning"],
   claim_assigned:["Nouvelle réclamation affectée",`La réclamation ${reference} vous a été affectée.`,"info"],
@@ -64,7 +73,7 @@ function setNotificationBadge(count){
 async function readNotifications(){
  const userId=me.id;
  const [critical,workflow]=await Promise.all([
-  me.r==="administrateur"?api("/api/critical-claim-alerts/next"):Promise.resolve({alerts:[],unread:0}),
+  ["administrateur","super_admin"].includes(me.r)?api("/api/critical-claim-alerts/next"):Promise.resolve({alerts:[],unread:0}),
   api("/api/claim-notifications/next")
  ]);
  if(!mayReceiveNotifications()||me.id!==userId)return [];
@@ -73,7 +82,7 @@ async function readNotifications(){
  setNotificationBadge((critical.unread??alerts.length)+(workflow.unread??tasks.length));
  return [...alerts.map(describeCriticalAlert),...tasks.map(describeClaimNotification)];
 }
-const opensNotificationClaim=item=>["review_requested","action_rejected","claim_assigned","occurrence_added"].includes(item.kind);
+const opensNotificationClaim=item=>["new_claim","review_requested","action_rejected","claim_assigned","occurrence_added","claim_assignment_rejected"].includes(item.kind);
 const acknowledgeNotification=item=>api(item.ackUrl,{method:"POST"});
 function soundNotification(){try{playCriticalAlert()}catch{}}
 
@@ -89,6 +98,16 @@ function openNotificationClaim(item){
  openClaim(item.claimId);
 }
 async function showAutomaticNotification(item){
+ if(item.kind==="claim_assignment_offer"){
+  const result=await Swal.fire({icon:"info",titleText:item.title,text:item.message,showCancelButton:true,showDenyButton:true,
+   confirmButtonText:"Accepter",denyButtonText:"Refuser",cancelButtonText:"Décider plus tard",confirmButtonColor:"#11714e",denyButtonColor:"#a33543",
+   allowOutsideClick:false,allowEscapeKey:true,showLoaderOnConfirm:true,didOpen:soundNotification,
+   preConfirm:async()=>{try{await api(`/api/claim-assignment-offers/${item.offerId}/respond`,{method:"POST",body:JSON.stringify({accepted:true})});return true}catch(error){Swal.showValidationMessage(error.message);return false}}
+  });
+  if(result.isConfirmed){await refresh();openNotificationClaim(item)}
+  else if(result.isDenied)await rejectAssignmentOffer(item);
+  return;
+ }
  if(item.kind==="claim_closed"){
   await Swal.fire({
    toast:true,position:"top-end",icon:item.icon,titleText:item.title,text:item.message,showConfirmButton:false,
@@ -119,6 +138,12 @@ async function showAutomaticNotification(item){
  if(badge&&opened)badge.innerHTML=criticalityBadge(opened.criticite);
  else if(tab==="dash"||tab==="list")render();
 }
+async function rejectAssignmentOffer(item){
+ const result=await Swal.fire({icon:"warning",titleText:`Refuser ${ref({id:item.claimId})}`,input:"textarea",inputLabel:"Motif du refus",inputPlaceholder:"Expliquez pourquoi vous ne pouvez pas prendre cette réclamation en charge.",inputAttributes:{maxlength:1000},inputValidator:value=>value.trim()?undefined:"Le motif du refus est obligatoire.",showCancelButton:true,confirmButtonText:"Envoyer le refus",cancelButtonText:"Annuler",confirmButtonColor:"#a33543"});
+ if(!result.isConfirmed)return false;
+ try{await api(`/api/claim-assignment-offers/${item.offerId}/respond`,{method:"POST",body:JSON.stringify({accepted:false,reason:result.value})});return true}
+ catch(error){failure(error);return false}
+}
 
 let inboxOpen=false;
 async function openNotificationInbox(){
@@ -136,6 +161,13 @@ async function openNotificationInbox(){
    heading.textContent=item.title;
    description.textContent=item.message;
    row.append(heading,description);
+   if(item.kind==="claim_assignment_offer"){
+    const accept=document.createElement("button");accept.type="button";accept.textContent="Accepter";
+    accept.onclick=async()=>{accept.disabled=true;try{await api(`/api/claim-assignment-offers/${item.offerId}/respond`,{method:"POST",body:JSON.stringify({accepted:true})});await refresh();openAfterClose=item;Swal.close()}catch(error){Swal.showValidationMessage(error.message);accept.disabled=false}};
+    const reject=document.createElement("button");reject.type="button";reject.textContent="Refuser";
+    reject.onclick=async()=>{reject.disabled=true;if(await rejectAssignmentOffer(item)){row.remove();if(!list.children.length)list.textContent="Aucune notification non lue.";await readNotifications()}else reject.disabled=false};
+    row.append(accept,reject);list.append(row);continue;
+   }
    if(item.kind!=="claim_closed"){
     const button=document.createElement("button");
     button.type="button";

@@ -35,12 +35,12 @@ function failure(error){notice(error.message||"Erreur de communication avec le s
 const accountRoles={emetteur:"Émetteur de réclamations",manager:ROLE.manager,qualite_couture:ROLE.couture,qualite_coupe:ROLE.coupe,administrateur:"Administrateur",super_admin:"Super administrateur"};
 Object.assign(ROLE,accountRoles);
 const isAdmin=()=>["administrateur","super_admin"].includes(me?.r);
-const canEmit=()=>["couture","emetteur"].includes(me?.r);
-const canHandleClaims=()=>["coupe","administrateur"].includes(me?.r);
-const canExportClaims=()=>me?.r==="administrateur";
+const canEmit=()=>["couture","emetteur","administrateur","super_admin"].includes(me?.r);
+const canHandleClaims=()=>["coupe","administrateur","super_admin"].includes(me?.r);
+const canExportClaims=()=>isAdmin();
 const canExportClaim=claim=>canExportClaims()||(me?.r==="coupe"&&isClaimOwner(claim));
 const claimEmitter=claim=>claim.emitter_name?`${claim.emitter_name} (${claim.emitter_matricule})`:claim.detecte_par;
-const canViewClaims=(user=me)=>user?.r!=="super_admin";
+const canViewClaims=(user=me)=>Boolean(user);
 const homeTab=user=>canViewClaims(user)?"dash":"users";
 let accounts=[], accountPage=0;
 const headings={
@@ -76,6 +76,7 @@ const loginIcons={
  building:'<path d="M3 21h18M6 21V4l8-2v19m0-14 5 2v12M9 8h2m-2 4h2m-2 4h2"/>',
  power:'<path d="M12 3v9m5-6a8 8 0 1 1-10 0"/>',
  key:'<path d="M15 3a5 5 0 0 0-4.6 7L3 17.5V21h3.5l2-2H11v-2.5l2.8-2.8A5 5 0 1 0 15 3Z"/><path d="M17 7h.01"/>',
+ edit:'<path d="m14 5 5 5M4 20l4.5-1 10.7-10.7a2.1 2.1 0 0 0-3-3L5.5 16 4 20Z"/>',
  user:'<circle cx="12" cy="8" r="3.5"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2z"/>',
  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
  eye:'<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
@@ -308,6 +309,7 @@ function filteredClaimCount(count){return `${count} résultat${count===1?"":"s"}
 function isClaimOwner(claim){
  return claim.owner_id!=null&&String(claim.owner_id)===String(me.id);
 }
+function isClaimEmitter(claim){return String(claim.created_by)===String(me.id)}
 function isActionPilot(action){
  return action.pilot_id!=null&&String(action.pilot_id)===String(me.id);
 }
@@ -427,21 +429,26 @@ function form(){
  const groups=[...new Set(defects.map(defect=>defect.group))];
  const field=(id,label,values)=>`<label>${label}<select required id="f_${id}" onchange="prev()"><option value="">Sélectionner</option>${opts(values)}</select></label>`;
  return `<form class="claim-form" id="new-claim" onsubmit="submitNew(event)">
+ <section class="card form-section"><header class="section-heading">${sectionTitle("warning","Défaut constaté")}<span class="count-label">${esc(S.defectCatalog.reference)}</span></header>
+ <div class="claim-defect-fields"><label><strong>Pièces non conformes — minimum 5</strong><input required id="f_qte" type="number" min="5" step="1" oninput="unlockClaimFields(this)" onchange="alertClaimQuantity(this)" autofocus></label>
+ <fieldset id="claim-fields" disabled>
+ <label>Défaut codifié<select required id="f_code" onchange="prev()"><option value="">Sélectionner un défaut</option>${groups.map(group=>`<optgroup label="${esc(group)}">${defects.filter(defect=>defect.group===group).map(defect=>`<option value="${esc(defect.code)}">${esc(defect.code)} — ${esc(defect.label)}</option>`).join("")}</optgroup>`).join("")}</select></label>
+ <label>Criticité<select id="f_criticite" required><option value="faible">Faible</option><option value="normale" selected>Normale</option><option value="critique">Critique</option></select></label>
+ </fieldset></div><p class="mu quantity-hint" role="status">Saisissez au moins 5 pièces non conformes pour poursuivre.</p>
+ <p id="defect-reaction" class="defect-reaction" aria-live="polite" hidden></p><p id="recid" role="status"></p></section>
+ <fieldset id="claim-extra-fields" disabled>
  <section class="card form-section">${sectionTitle("box","Contexte de production")}<div class="g">
  ${field("projet","Projet",PROJ)}${field("tc","Type de coiffe",COIF)}${field("version","Version",VERS)}${field("ligne","Ligne",LIG)}${field("equipe","Équipe",EQ)}
  <label>Personne ayant détecté le défaut<input id="f_qui" value="${esc(`${me.n} (${me.m})`)}" readonly></label><label>Heure de détection<input required id="f_heure" type="time" value="${esc(detectionTime)}"></label></div></section>
- <section class="card form-section"><header class="section-heading">${sectionTitle("warning","Défaut constaté")}<span class="count-label">${esc(S.defectCatalog.reference)}</span></header>
- <div class="claim-defect-fields"><label>Défaut codifié<select required id="f_code" onchange="prev()"><option value="">Sélectionner un défaut</option>${groups.map(group=>`<optgroup label="${esc(group)}">${defects.filter(defect=>defect.group===group).map(defect=>`<option value="${esc(defect.code)}">${esc(defect.code)} — ${esc(defect.label)}</option>`).join("")}</optgroup>`).join("")}</select></label>
- <label>Criticité<select id="f_criticite" required><option value="faible">Faible</option><option value="normale" selected>Normale</option><option value="critique">Critique</option></select></label>
- <label>Pièces non conformes<input required id="f_qte" type="number" min="1" step="1"></label></div>
- <p id="defect-reaction" class="defect-reaction" aria-live="polite" hidden></p><p id="recid" role="status"></p></section>
  <section class="card form-section"><header class="section-heading">${sectionTitle("camera","Photo et commentaires")}<span class="count-label">Facultatif</span></header>
  <label>Photos du défaut (${MAX_CLAIM_PHOTOS} maximum)<input class="claim-file-input" id="photo-input" type="file" accept="image/*" multiple onchange="addDraftPhotos(this)"></label>
  <p class="mu">Cliquez sur une image pour placer un repère.</p>
  <div id="ph" class="claim-photo-gallery"></div>
  <label>Commentaires<textarea id="f_com" rows="3" placeholder="Numéro de matelas, lot ou impact au montage"></textarea></label></section>
- <div class="card form-actions"><button class="p icon-button-label" type="submit">${loginIcon("declare")} Émettre la réclamation</button></div></form>`;
+ <div class="card form-actions"><button class="p icon-button-label" type="submit">${loginIcon("declare")} Émettre la réclamation</button></div></fieldset></form>`;
 }
+function unlockClaimFields(input){const allowed=Number(input.value)>=5;["#claim-fields","#claim-extra-fields"].forEach(selector=>{const fields=$(selector);if(fields)fields.disabled=!allowed})}
+function alertClaimQuantity(input){if(input.value!==""&&Number(input.value)<5){void Swal.fire({icon:"warning",titleText:"Quantité insuffisante",text:"La réclamation exige au moins 5 pièces non conformes.",confirmButtonText:"Corriger la quantité"}).then(()=>input.focus())}}
 let recurrenceRequest;
 async function prev(){
  recurrenceRequest?.abort();
@@ -563,6 +570,7 @@ async function submitNew(event){event.preventDefault();const button=event.submit
  const g=i=>$("#f_"+i).value.trim();
  const f={projet:g("projet"),type_coiffe:g("tc"),version:g("version"),ligne:g("ligne"),equipe:g("equipe"),heure_detection:g("heure"),code_defaut:g("code"),criticite:g("criticite"),quantite_initiale:+g("qte")};
  if(Object.values(f).some(v=>!v))return notice("Renseignez les champs obligatoires.",true);
+ if(f.quantite_initiale<5)return notice("La réclamation doit concerner au moins 5 pièces non conformes.",true);
  button.disabled=true;
  const input=$("#photo-input");input.disabled=true;
  try{const r=await api("/api/reclamations",{method:"POST",body:JSON.stringify({...f,photos:dr,commentaires:g("com")})});await refresh();sel=r.id;tab="list";dr=[];render();notice("Réclamation émise.")}catch(error){failure(error)}finally{button.disabled=false;input.disabled=false}}
@@ -727,22 +735,26 @@ function openClaim(id){
 }
 function detail(r){
  const O=S.occ.filter(o=>o.rid==r.id).sort((a,b)=>a.t<b.t?-1:1),A=S.act.filter(a=>a.rid==r.id).sort((a,b)=>a.t<b.t?-1:1),cu=me.r==="couture",cp=canHandleClaims();
- const canProcess=me.r==="administrateur"||(cp&&isClaimOwner(r));
+ const canProcess=isAdmin()||(cp&&isClaimOwner(r));
+ const canAddOccurrence=isClaimEmitter(r);
+ const canAddAction=isClaimOwner(r);
  const underReview=Boolean(r.treatment_submitted_at);
  const canSubmit=isClaimOwner(r)&&r.statut==="Prise en charge"&&!underReview&&A.length>0&&A.every(action=>action.statut==="Implémentée");
  return `<div class="claim-detail-actions"><button class="icon-button-label" onclick="sel=null;render();$('#page-title').focus()">${loginIcon("back")} Toutes les réclamations</button>
  ${canExportClaim(r)?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(claimStatusLabel(r))} <span id="claim-detail-criticality">${criticalityBadge(r.criticite)}</span> ${claimOccurrence(r)}</div></header>
  <dl class="g claim-facts">${[["Coiffe et version",`${r.type_coiffe} · ${r.version}`],["Ligne et équipe",`${r.ligne} · ${r.equipe}`],["Émetteur",claimEmitter(r)],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.defect_reaction?`<p class="defect-reaction">Réaction du référentiel : ${esc(r.defect_reaction)}</p>`:""}${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
  ${r.assignee_name?`<p>Responsable de la prise en charge <strong>${esc(r.assignee_name)}</strong></p>`:""}
- ${r.statut!=="Clôturée"&&(me.r==="administrateur"||(cp&&!r.assigned))?`<p>${me.r==="administrateur"
-  ? `<button class="p" onclick="assignClaim('${r.id}',this)">${r.assigned?"Réaffecter la réclamation":"Affecter la réclamation"}</button>`
+ ${r.pending_assignee_name?`<p class="defect-reaction">En attente de réponse de <strong>${esc(r.pending_assignee_name)}</strong>. Affectation proposée par ${esc(r.pending_assigner_name)} (${esc(r.pending_assigner_matricule)}).</p>`:""}
+ ${r.assignment_rejection_reason?`<p class="login-error">Motif du dernier refus d’affectation : ${esc(r.assignment_rejection_reason)}</p>`:""}
+ ${r.statut!=="Clôturée"&&(isAdmin()||(cp&&!r.assigned&&!r.pending_assignee_name&&!r.assignment_rejection_reason))?`<p>${isAdmin()
+  ? `<button class="p" onclick="assignClaim('${r.id}',this)">${r.assigned||r.pending_assignee_name?"Réaffecter la réclamation":"Affecter la réclamation"}</button>`
   : `<button class="p" onclick="take(${r.id})">Prendre en charge</button>`}</p>`:""}</div>
  <div class="card">${sectionTitle("chart","Cycle de vie de la réclamation")}${chart(r)}<div class="sc" tabindex="0" role="region" aria-label="Historique des occurrences"><table><tr><th>Date / heure</th><th>Source</th><th>Qté</th></tr>${O.map(o=>`<tr><td>${fmt(o.t)}</td><td style="color:${COL[o.src]}">${o.src}</td><td>${o.q}</td></tr>`).join("")}</table></div>
- ${r.statut!="Clôturée"&&(canEmit()||canProcess)?`<section class="subform"><h3>Nouveau relevé</h3><div class="g"><label>Source<select id="o_s">${opts(canEmit()?["Couture"]:["Contrôle Coupe","Autocontrôle Coupe"])}</select></label><label>Quantité<input id="o_q" type="number" min="0"></label><label>Date / heure<input id="o_t" type="datetime-local" value="${now()}"></label></div><p><button onclick="addOcc(${r.id})">Ajouter le relevé</button></p></section>`:""}</div>
+ ${r.statut!="Clôturée"&&canAddOccurrence?`<section class="subform"><h3>Nouveau relevé</h3><div class="g"><label>Source<select id="o_s">${opts(me.r==="coupe"?["Contrôle Coupe","Autocontrôle Coupe"]:["Couture"])}</select></label><label>Quantité<input id="o_q" type="number" min="0"></label><label>Date / heure<input id="o_t" type="datetime-local" value="${now()}"></label></div><p><button onclick="addOcc(${r.id})">Ajouter le relevé</button></p></section>`:""}</div>
  <div class="card">${sectionTitle("shield","Actions de traitement")}${A.length?`<div class="sc" tabindex="0" role="region" aria-label="Tableau des actions de traitement"><table><tr><th>Type</th><th>Description</th><th>Pilote</th><th>Mise en place</th><th>Statut</th><th>Efficacité</th>${canProcess?"<th>Gestion</th>":""}</tr>${A.map(a=>{return `<tr><td>${a.type}</td><td>${esc(a.desc)}</td><td>${esc(a.resp)}</td><td>${fmt(a.t)}</td><td>${actionStatus(a,!underReview&&r.statut!=="Clôturée"&&(canProcess||(cp&&isActionPilot(a))))}</td><td>${actionEvaluation(a,underReview&&canEmit())}</td>${canProcess?`<td>${plannedActionControls(a,r)}</td>`:""}</tr>`}).join("")}</table></div>`:emptyState("shield","Aucune action planifiée.")}
  ${canSubmit?`<p><button type="button" class="p" onclick="submitTreatment('${r.id}',this)">Confirmer le traitement et envoyer à l’émetteur</button></p>`:""}
  ${underReview?`<p class="defect-reaction">Traitement envoyé à l’émetteur pour évaluation.</p>`:""}
- ${canProcess&&!underReview&&r.statut=="Prise en charge"?`<section class="subform" id="action-form"><h3 id="action-form-title">Planifier une action</h3><div class="g"><label>Type<select id="a_ty">${opts(AT)}</select></label><div class="action-pilot-picker" id="action-pilot-picker" onfocusout="actionPilotFocusOut(event)" onkeydown="actionPilotKey(event)">
+ ${canAddAction&&canProcess&&!underReview&&r.statut=="Prise en charge"?`<section class="subform" id="action-form"><h3 id="action-form-title">Planifier une action</h3><div class="g"><label>Type<select id="a_ty">${opts(AT)}</select></label><div class="action-pilot-picker" id="action-pilot-picker" onfocusout="actionPilotFocusOut(event)" onkeydown="actionPilotKey(event)">
   <span id="action-pilot-label" class="action-pilot-label">Pilote</span>
   <input type="hidden" id="a_r" value="${esc(me.id)}">
   <button type="button" class="action-pilot-trigger" id="action-pilot-trigger" aria-expanded="false" aria-controls="action-pilot-menu" aria-labelledby="action-pilot-label action-pilot-value" onclick="toggleActionPilots()"><span id="action-pilot-value">${esc(me.n)} (${esc(me.m)}) · Moi-même</span><span aria-hidden="true">⌄</span></button>
@@ -761,7 +773,7 @@ async function assignClaim(id,button){
   const {users}=await api("/api/users");
   const recipients=new Map([[String(me.id),"Moi-même"]]);
   for(const user of users){
-   if(user.role==="qualite_coupe"&&user.active)recipients.set(String(user.id),`${user.nom_complet} (${user.matricule})`);
+   if(["qualite_coupe","administrateur","super_admin"].includes(user.role)&&user.active)recipients.set(String(user.id),`${user.nom_complet} (${user.matricule})`);
   }
   const choice=await Swal.fire({
    titleText:`${previousAssigneeId?"Réaffecter":"Affecter"} la réclamation ${ref({id})}`,

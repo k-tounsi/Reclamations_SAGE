@@ -118,6 +118,7 @@ function accountsView(){
  <label>Nom complet<input name="nom_complet" readonly></label>
  <label>Département<input name="departement" readonly></label>
  <label>Poste occupé<input name="poste" readonly></label>
+ <label>Courriel<input name="email" type="email" readonly placeholder="Non renseigné dans Sage RH"></label>
  </div>
  <div class="account-fields account-role-fields">
  <label>Rôle<select name="role" onchange="updateCreationPassword(this.form)">${roleOptions(roles,"qualite_couture")}</select></label>
@@ -129,6 +130,14 @@ function accountsView(){
  <button type="button" data-create-cancel onclick="this.closest('dialog').close()">Annuler</button>
  <button class="p" type="submit" disabled>${loginIcon("userPlus")} Créer le compte</button>
  </div>
+ </form></div></dialog>
+ <dialog id="account-edit-dialog" class="account-card account-create-card" aria-labelledby="account-edit-title" oncancel="if(this.querySelector('form').dataset.submitting)event.preventDefault()" onclose="resetAccountEdit(this)">
+ <h2 id="account-edit-title" class="account-card-title">${loginIcon("user")}Modifier un compte</h2>
+ <div class="account-card-body"><form onsubmit="saveEditedAccount(event)">
+ <div class="rh-lookup"><label for="edit-account-matricule">Matricule</label><div class="rh-lookup-controls"><input id="edit-account-matricule" name="matricule" readonly><button type="button" onclick="findRhEmployee(this)">Rechercher dans Sage RH</button></div><p class="rh-lookup-status" data-rh-status role="status"></p></div>
+ <div class="account-fields account-profile-fields"><label>Nom complet<input name="nom_complet" maxlength="150" required></label><label>Département<input name="departement" maxlength="150"></label><label>Poste occupé<input name="poste" maxlength="150"></label><label>Courriel<input name="email" type="email" maxlength="254" placeholder="Non renseigné"></label></div>
+ <input type="hidden" name="role"><input type="hidden" name="temporaryPassword">
+ <p class="account-create-error" data-edit-error role="alert" hidden></p><div class="account-create-actions"><button type="button" onclick="this.closest('dialog').close()">Annuler</button><button class="p" type="submit">Enregistrer les modifications</button></div>
  </form></div></dialog>
  <section class="card account-card account-list-card">
  <div class="account-card-title account-list-heading">
@@ -188,15 +197,18 @@ function showAccounts(offset=0){
 }
 function accountSearchText(value){return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("fr")}
 function accountRow(user){
- const editableRole=isAdmin()&&(qualityRoles.includes(user.role)||["emetteur","manager"].includes(user.role));
+ const isSuperAdmin=me.r==="super_admin";
+ const editableRole=isAdmin()&&(qualityRoles.includes(user.role)||["emetteur","manager"].includes(user.role)||(isSuperAdmin&&user.role==="administrateur"));
+ const editableRoles=[...qualityRoles,...(isSuperAdmin?["administrateur"]:[])];
  const id=esc(user.id);
  const canToggle=me.r==="super_admin"&&user.role!=="super_admin";
+ const canEditProfile=isAdmin()&&(isSuperAdmin||user.role!=="super_admin");
  return `<tr role="row"><td role="cell" data-label="Matricule"><strong>${esc(user.matricule)}</strong></td><td role="cell" data-label="Nom">${esc(user.nom_complet)}</td><td role="cell" data-label="Département">${esc(user.departement||"—")}</td><td role="cell" data-label="Poste">${esc(user.poste||"—")}</td>
- <td role="cell" data-label="Rôle">${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!qualityRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(qualityRoles,user.role)}</select>`:accountRoles[user.role]}</td>
+ <td role="cell" data-label="Rôle">${editableRole?`<select aria-label="Rôle de ${esc(user.nom_complet)}" onchange="updateAccount(this,'${id}','role',this.value)">${!editableRoles.includes(user.role)?`<option selected disabled>${accountRoles[user.role]} (ancien rôle)</option>`:""}${roleOptions(editableRoles,user.role)}</select>`:accountRoles[user.role]}</td>
  <td role="cell" data-label="Statut"><span class="account-status ${user.active?"active":"inactive"}">${user.active?"Actif":"Désactivé"}</span></td>
- <td role="cell" data-label="Actions"><div class="account-actions account-row-actions">${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:"—"}</div></td></tr>`;
+ <td role="cell" data-label="Actions"><div class="account-actions account-row-actions">${canEditProfile?`<button title="Modifier les informations" aria-label="Modifier les informations de ${esc(user.nom_complet)}" onclick="editAccountProfile('${id}')">${loginIcon("edit")}</button>`:""}${canToggle?`<button title="${user.active?"Désactiver":"Activer"}" aria-label="${user.active?"Désactiver":"Activer"} le compte de ${esc(user.nom_complet)}" onclick="updateAccount(this,'${id}','status',${!user.active})">${loginIcon("power")}</button><button title="Réinitialiser le mot de passe" aria-label="Réinitialiser le mot de passe de ${esc(user.nom_complet)}" onclick="resetAccountPassword(this,'${id}')">${loginIcon("key")}</button>`:""}${!canEditProfile&&!canToggle?"—":""}</div></td></tr>`;
 }
-const rhFields=["nom_complet","departement","poste"];
+const rhFields=["nom_complet","departement","poste","email"];
 function updateCreationPassword(form){
  const password=form.elements.temporaryPassword;
  const needsCustom=form.elements.role.value==="administrateur";
@@ -289,6 +301,47 @@ async function updateAccount(control,id,field,value){
  }catch(error){failure(error)}finally{
   if(tab==="users")showAccounts();
  }
+}
+
+async function editAccountProfile(id){
+ const user=accounts.find(account=>String(account.id)===String(id));
+ if(!user)return;
+ const dialog=$("#account-edit-dialog"),form=dialog.querySelector("form");
+ form.elements.matricule.value=user.matricule;
+ form.elements.nom_complet.value=user.nom_complet;
+ form.elements.departement.value=user.departement||"";
+ form.elements.poste.value=user.poste||"";
+ form.elements.email.value=user.email||"";
+ form.elements.role.value=user.role;
+ form.dataset.userId=String(user.id);
+ form.dataset.rhMatricule=user.matricule.trim().toUpperCase();
+ form.querySelector('button[type="submit"]').disabled=false;
+ dialog.showModal();
+}
+function resetAccountEdit(dialog){
+ const form=dialog.querySelector("form");
+ delete form.dataset.userId;
+ clearRhLookup(form);
+ form.reset();
+ form.querySelector("[data-edit-error]").hidden=true;
+}
+async function saveEditedAccount(event){
+ event.preventDefault();
+ const form=event.currentTarget,id=form.dataset.userId;
+ if(!id||form.dataset.submitting||form.dataset.rhMatricule!==form.elements.matricule.value.trim().toUpperCase())return;
+ const button=form.querySelector('button[type="submit"]'),error=form.querySelector("[data-edit-error]");
+ button.disabled=true;form.dataset.submitting="true";error.hidden=true;
+ try{
+  const updated=await api(`/api/users/${id}/profile`,{method:"PATCH",body:JSON.stringify({
+   nom_complet:form.elements.nom_complet.value.trim(),departement:form.elements.departement.value.trim(),
+   poste:form.elements.poste.value.trim(),email:form.elements.email.value.trim()||null
+  })});
+  accounts=accounts.map(account=>String(account.id)===String(id)?updated.user:account);
+  dialog.close();
+  showAccounts();
+  notice("Informations du compte enregistrées.");
+ }catch(failure){error.textContent=failure.message||"Impossible de modifier le compte.";error.hidden=false}
+ finally{delete form.dataset.submitting;button.disabled=false}
 }
 
 async function resetAccountPassword(button,id){

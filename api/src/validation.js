@@ -62,7 +62,7 @@ function validateClaim(body, hasDefect = findDefect) {
       Boolean(hasDefect(body.code_defaut)) &&
       (body.criticite === undefined || isChoice(body.criticite, CRITICALITY_LEVELS)) &&
       Number.isSafeInteger(body.quantite_initiale) &&
-      body.quantite_initiale > 0 &&
+      body.quantite_initiale >= 5 &&
       body.quantite_initiale <= 2_147_483_647 &&
       validPhoto({ photo_url: body.photo_url, annotations_json: body.annotations_json }) &&
       (body.photos == null || (body.photo_url == null && validatePhotos(body.photos))) &&

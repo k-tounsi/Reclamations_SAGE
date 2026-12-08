@@ -331,6 +331,7 @@ body:has(.login-shell){background:#041f19}
 .claim-summary>p,.claim-summary>.ph{margin:14px 0 0}
 .audit-toolbar{margin-bottom:16px}
 .account-settings .password-change-form{max-width:460px}
+.claim-form :is(#claim-fields,#claim-extra-fields){display:contents;border:0;margin:0;padding:0;min-width:0}
 .account-settings .password-submit{min-width:180px}
 .login-error.account-disabled{border:1px solid #e6bcc2;border-inline-start:4px solid #a33543;padding:11px 13px;background:#fbedef;color:#7e2634;font-weight:650}
 @media(max-width:1040px){
@@ -425,7 +426,8 @@ body:has(.login-shell){background:#041f19}
 .criticality-faible{background:#fff0a8;color:#624800}
 .criticality-normale{background:#dcf3e4;color:#155a37}
 .criticality-critique{background:#f9dce1;color:#8c1e32}
-.claim-defect-fields{grid-template-columns:minmax(0,2fr) repeat(2,minmax(130px,1fr))}
+.claim-defect-fields{grid-template-columns:minmax(150px,1fr) minmax(250px,2fr) minmax(150px,1fr)}
+.quantity-hint{margin:8px 0 0}
 @media(max-width:760px){.claim-defect-fields{grid-template-columns:1fr}}
 #defect-editor{margin:16px 0}
 

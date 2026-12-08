@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users_roles (
 
 ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS departement TEXT NOT NULL DEFAULT '';
 ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS poste TEXT NOT NULL DEFAULT '';
+ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users_roles ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE users_roles DROP CONSTRAINT IF EXISTS users_roles_role_check;
@@ -177,6 +178,28 @@ CREATE TABLE IF NOT EXISTS critical_claim_alert_receipts (
     acknowledged_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (alert_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS critical_claim_email_queue (
+    id BIGSERIAL PRIMARY KEY,
+    claim_id BIGINT NOT NULL REFERENCES reclamations(id) ON DELETE CASCADE,
+    email_type TEXT NOT NULL DEFAULT 'initial' CHECK (email_type IN ('initial','update')),
+    occurrence_id BIGINT REFERENCES occurrences_log(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    sent_at TIMESTAMPTZ,
+    message_id TEXT,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE critical_claim_email_queue ADD COLUMN IF NOT EXISTS email_type TEXT NOT NULL DEFAULT 'initial';
+ALTER TABLE critical_claim_email_queue ADD COLUMN IF NOT EXISTS occurrence_id BIGINT REFERENCES occurrences_log(id) ON DELETE CASCADE;
+ALTER TABLE critical_claim_email_queue ADD COLUMN IF NOT EXISTS message_id TEXT;
+ALTER TABLE critical_claim_email_queue DROP CONSTRAINT IF EXISTS critical_claim_email_queue_claim_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_critical_claim_email_initial_once
+    ON critical_claim_email_queue (claim_id) WHERE email_type = 'initial';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_critical_claim_email_update_once
+    ON critical_claim_email_queue (occurrence_id) WHERE occurrence_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_critical_claim_email_queue_pending
+    ON critical_claim_email_queue (next_attempt_at, id) WHERE sent_at IS NULL;
 ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS treatment_submitted_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS claim_notifications (
@@ -189,9 +212,23 @@ CREATE TABLE IF NOT EXISTS claim_notifications (
     seen_at TIMESTAMPTZ
 );
 ALTER TABLE claim_notifications ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE TABLE IF NOT EXISTS claim_assignment_offers (
+    id BIGSERIAL PRIMARY KEY,
+    claim_id BIGINT NOT NULL REFERENCES reclamations(id) ON DELETE CASCADE,
+    assigned_by BIGINT NOT NULL REFERENCES users_roles(id),
+    recipient_id BIGINT NOT NULL REFERENCES users_roles(id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected','cancelled')),
+    rejection_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    responded_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_claim_assignment_one_pending
+    ON claim_assignment_offers (claim_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS idx_claim_assignment_recipient_pending
+    ON claim_assignment_offers (recipient_id,id) WHERE status='pending';
 ALTER TABLE claim_notifications DROP CONSTRAINT IF EXISTS claim_notifications_kind_check;
 ALTER TABLE claim_notifications ADD CONSTRAINT claim_notifications_kind_check
-    CHECK (kind IN ('review_requested', 'action_rejected', 'claim_closed', 'claim_assigned', 'occurrence_added'));
+    CHECK (kind IN ('review_requested', 'action_rejected', 'claim_closed', 'claim_assigned', 'occurrence_added', 'new_claim', 'claim_assignment_offer', 'claim_assignment_rejected'));
 
 CREATE INDEX IF NOT EXISTS idx_claim_notifications_unseen
     ON claim_notifications (recipient_id, id) WHERE seen_at IS NULL;

@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const { isIP } = require("node:net");
 const path = require("node:path");
 const bcrypt = require("bcryptjs");
+const { sendCriticalClaimEmail } = require("./critical-mail");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const helmet = require("helmet");
@@ -31,11 +32,11 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const COOKIE_NAME = "reclamations_session";
 const QUALITY_ROLES = ["qualite_couture", "qualite_coupe"];
 const LEGACY_ROLES = ["emetteur", "manager"];
-const CUTTING_ROLES = ["qualite_coupe", "administrateur"];
+const CUTTING_ROLES = ["qualite_coupe", "administrateur", "super_admin"];
 const ADMIN_ROLES = ["administrateur", "super_admin"];
-const CLAIM_VIEW_ROLES = [...QUALITY_ROLES, ...LEGACY_ROLES, "administrateur"];
+const CLAIM_VIEW_ROLES = [...QUALITY_ROLES, ...LEGACY_ROLES, "administrateur", "super_admin"];
 const MANAGED_ROLES = [...QUALITY_ROLES, ...LEGACY_ROLES, "administrateur"];
-const USER_FIELDS = "id, matricule, nom_complet, departement, poste, role, active";
+const USER_FIELDS = "id, matricule, nom_complet, departement, poste, email, role, active";
 const pool = new Pool();
 const app = express();
 
@@ -224,7 +225,7 @@ async function queryState(user) {
          FROM reclamations r
          WINDOW occurrence_group AS (PARTITION BY projet, type_coiffe, version, ligne, equipe, ${claimDefectKey})
        )
-       SELECT r.id, projet, type_coiffe, version, ligne, equipe, detecte_par,
+       SELECT r.id, r.created_by, projet, type_coiffe, version, ligne, equipe, detecte_par,
               emitter.nom_complet AS emitter_name, emitter.matricule AS emitter_matricule,
               occurrence_number, occurrence_total,
               to_char(heure_detection, 'HH24:MI') AS heure_detection,
@@ -232,6 +233,11 @@ async function queryState(user) {
               r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut, treatment_submitted_at,
               pris_en_charge_par IS NOT NULL AS assigned, pris_en_charge_par AS owner_id,
               (SELECT nom_complet FROM users_roles WHERE id = r.pris_en_charge_par) AS assignee_name,
+              (SELECT o.recipient_id FROM claim_assignment_offers o WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assignee_id,
+              (SELECT u.nom_complet FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.recipient_id WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assignee_name,
+              (SELECT u.nom_complet FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.assigned_by WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assigner_name,
+              (SELECT u.matricule FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.assigned_by WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assigner_matricule,
+              (SELECT o.rejection_reason FROM claim_assignment_offers o WHERE o.claim_id=r.id AND o.status='rejected' ORDER BY o.id DESC LIMIT 1) AS assignment_rejection_reason,
               CASE WHEN r.pris_en_charge_par IS NOT NULL THEN COALESCE(r.pris_en_charge_le, (
                 SELECT occurred_at FROM activity_log
                 WHERE claim_id = r.id AND event_type IN ('claim.accept', 'claim.assign', 'claim.reassign')
@@ -451,12 +457,12 @@ app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request
   const password = provisionalPassword(matricule, temporaryPassword);
   const existing = await pool.query("SELECT 1 FROM users_roles WHERE matricule = $1", [matricule]);
   if (existing.rowCount) throw httpError(409, "Ce matricule possède déjà un compte.");
-  const { nom_complet, departement, poste } = await lookupEmployee(matricule);
+  const { nom_complet, departement, poste, email } = await lookupEmployee(matricule);
   const hash = await bcrypt.hash(password, 12);
   const result = await pool.query(
-    `INSERT INTO users_roles (matricule, nom_complet, departement, poste, role, password_hash, must_change_password)
-     VALUES ($1, $2, $3, $4, $5, $6, TRUE) ON CONFLICT DO NOTHING RETURNING ${USER_FIELDS}`,
-    [matricule, nom_complet.trim(), departement.trim(), poste.trim(), role, hash]
+    `INSERT INTO users_roles (matricule, nom_complet, departement, poste, email, role, password_hash, must_change_password)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE) ON CONFLICT DO NOTHING RETURNING ${USER_FIELDS}`,
+    [matricule, nom_complet.trim(), departement.trim(), poste.trim(), email, role, hash]
   );
   if (!result.rowCount) throw httpError(409, "Ce matricule possède déjà un compte.");
   response.status(201).json({ user: result.rows[0] });
@@ -464,13 +470,38 @@ app.post("/api/users", authenticate, requireRole(...ADMIN_ROLES), async (request
 
 app.patch("/api/users/:id/role", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { role } = request.body || {};
-  if (!QUALITY_ROLES.includes(role)) throw httpError(403, "Sélectionnez un rôle métier.");
+  if (!QUALITY_ROLES.includes(role) && !(request.user.role === "super_admin" && role === "administrateur")) {
+    throw httpError(403, "Seul le super administrateur peut attribuer le rôle administrateur.");
+  }
   if (!/^\d{1,18}$/.test(request.params.id)) throw httpError(400, "Identifiant de compte invalide.");
+  const editableCurrentRoles = [...QUALITY_ROLES, ...LEGACY_ROLES,
+    ...(request.user.role === "super_admin" ? ["administrateur"] : [])];
   const result = await pool.query(
     `UPDATE users_roles SET role = $1 WHERE id = $2 AND role = ANY($3::text[]) RETURNING ${USER_FIELDS}`,
-    [role, request.params.id, [...QUALITY_ROLES, ...LEGACY_ROLES]]
+    [role, request.params.id, editableCurrentRoles]
   );
   if (!result.rowCount) throw httpError(404, "Compte métier introuvable.");
+  response.json({ user: result.rows[0] });
+});
+
+app.patch("/api/users/:id/profile", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+  if (!/^\d{1,18}$/.test(request.params.id)) throw httpError(400, "Identifiant de compte invalide.");
+  const { nom_complet, departement, poste, email } = request.body || {};
+  const cleanName = typeof nom_complet === "string" ? nom_complet.trim() : "";
+  const cleanDepartment = typeof departement === "string" ? departement.trim() : null;
+  const cleanPoste = typeof poste === "string" ? poste.trim() : null;
+  const cleanEmail = typeof email === "string" && email.trim() ? email.trim() : null;
+  if (!isText(cleanName, 150) || cleanDepartment === null || cleanDepartment.length > 150 ||
+      cleanPoste === null || cleanPoste.length > 150 ||
+      (cleanEmail && (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)))) {
+    throw httpError(400, "Vérifiez le nom, le département, le poste et le courriel.");
+  }
+  const result = await pool.query(
+    `UPDATE users_roles SET nom_complet=$1,departement=$2,poste=$3,email=$4
+     WHERE id=$5 AND (role <> 'super_admin' OR $6='super_admin') RETURNING ${USER_FIELDS}`,
+    [cleanName, cleanDepartment, cleanPoste, cleanEmail, request.params.id, request.user.role]
+  );
+  if (!result.rowCount) throw httpError(404, "Compte introuvable ou non modifiable.");
   response.json({ user: result.rows[0] });
 });
 
@@ -514,7 +545,7 @@ app.patch("/api/users/:id/status", authenticate, requireRole("super_admin"), asy
 });
 
 function ensureClaimAccess(user, claim) {
-  if (user.role === "administrateur") return;
+  if (ADMIN_ROLES.includes(user.role)) return;
   const owner = user.role === "qualite_coupe" ? claim.pris_en_charge_par : claim.created_by;
   if (owner !== user.id) throw httpError(404, "Réclamation introuvable.");
 }
@@ -610,7 +641,7 @@ async function applyDailyCriticality(client, claimId, claim, user) {
        AND date_emission >= ($7::date::timestamp AT TIME ZONE 'Africa/Tunis')
        AND date_emission < (($7::date + 1)::timestamp AT TIME ZONE 'Africa/Tunis')`, [...context, day]
   );
-  if (count < 4) return;
+  if (count < 4) return [];
 
   const changed = await client.query(
     `UPDATE reclamations r SET criticite = 'critique'
@@ -628,9 +659,27 @@ async function applyDailyCriticality(client, claimId, claim, user) {
   if (changed.rowCount) await recordActivity(client, user, "claim.auto_critical", {
     claimId, details: { Occurrences: count, "Dossiers passés en critique": changed.rowCount }
   });
+  return changed.rows.map((row) => row.id);
 }
 
-app.get("/api/critical-claim-alerts/next", authenticate, requireRole("administrateur"), async (request, response) => {
+async function enqueueCriticalClaimEmails(client, claimIds) {
+  const ids = [...new Set(claimIds.map(Number).filter(Number.isSafeInteger))];
+  if (!ids.length) return;
+  await client.query(
+    `INSERT INTO critical_claim_email_queue (claim_id)
+     SELECT UNNEST($1::bigint[]) ON CONFLICT DO NOTHING`, [ids]
+  );
+}
+
+async function enqueueCriticalClaimEmailUpdate(client, claimId, occurrenceId) {
+  await enqueueCriticalClaimEmails(client, [claimId]);
+  await client.query(
+    `INSERT INTO critical_claim_email_queue (claim_id,email_type,occurrence_id)
+     VALUES ($1,'update',$2) ON CONFLICT DO NOTHING`, [claimId, occurrenceId]
+  );
+}
+
+app.get("/api/critical-claim-alerts/next", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { rows: alerts } = await pool.query(
     `SELECT a.id, a.claim_id, a.local_day::text, a.occurrence_count, r.projet, r.categorie, r.code_defaut,
             (COUNT(*) OVER ())::int AS unread_count
@@ -641,7 +690,7 @@ app.get("/api/critical-claim-alerts/next", authenticate, requireRole("administra
   response.set("Cache-Control", "no-store").json({ alert: alerts[0] ?? null, alerts, unread: alerts[0]?.unread_count ?? 0 });
 });
 
-app.post("/api/critical-claim-alerts/:id/ack", authenticate, requireRole("administrateur"), async (request, response) => {
+app.post("/api/critical-claim-alerts/:id/ack", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
   const { id } = request.params;
   if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Alerte introuvable.");
   await pool.query(
@@ -651,7 +700,7 @@ app.post("/api/critical-claim-alerts/:id/ack", authenticate, requireRole("admini
   response.status(204).end();
 });
 
-app.get("/api/reclamations/occurrence-count", authenticate, requireRole("qualite_couture", "emetteur"), async (request, response) => {
+app.get("/api/reclamations/occurrence-count", authenticate, requireRole("qualite_couture", "emetteur", ...ADMIN_ROLES), async (request, response) => {
   const context = request.query;
   if (!validateClaimContext(context) || !isDefectCode(context.code_defaut)) {
     throw httpError(400, "Contexte de réclamation invalide.");
@@ -665,8 +714,11 @@ app.get("/api/reclamations/occurrence-count", authenticate, requireRole("qualite
   response.set("Cache-Control", "no-store").json(result);
 });
 
-app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emetteur"), parsePhotoJson, async (request, response, next) => {
+app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emetteur", ...ADMIN_ROLES), parsePhotoJson, async (request, response, next) => {
   try {
+    if (Number.isInteger(request.body?.quantite_initiale) && request.body.quantite_initiale < 5) {
+      throw httpError(400, "La réclamation exige au moins 5 pièces non conformes.");
+    }
     if (!validateClaim(request.body, isDefectCode)) throw httpError(400, "Les champs de la réclamation sont invalides.");
     const claim = request.body;
     const result = await transaction(async (client) => {
@@ -709,7 +761,14 @@ app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emet
       const photos = claim.photos ?? (claim.photo_url ? [claim] : []);
       await insertClaimPhotos(client, row.id, photos);
       await recordActivity(client, request.user, "claim.create", { claimId: row.id, details: { Projet: claim.projet, Défaut: defect.code, Photos: photos.length } });
-      await applyDailyCriticality(client, row.id, claim, request.user);
+      await client.query(
+        `INSERT INTO claim_notifications (recipient_id, claim_id, kind)
+         SELECT id, $1, 'new_claim' FROM users_roles
+         WHERE role = 'qualite_coupe' AND active`, [row.id]
+      );
+      const criticalIds = await applyDailyCriticality(client, row.id, claim, request.user);
+      if (claim.criticite === "critique") criticalIds.push(row.id);
+      await enqueueCriticalClaimEmails(client, criticalIds);
       return row;
     });
     response.status(201).json({ id: result.id, date_emission: result.date_emission });
@@ -718,7 +777,7 @@ app.post("/api/reclamations", authenticate, requireRole("qualite_couture", "emet
   }
 });
 
-app.post("/api/reclamations/:id/photos", authenticate, requireRole("qualite_couture", "emetteur"), parsePhotoJson, async (request, response, next) => {
+app.post("/api/reclamations/:id/photos", authenticate, requireRole("qualite_couture", "emetteur", ...ADMIN_ROLES), parsePhotoJson, async (request, response, next) => {
   try {
     const { id } = request.params;
     const { photos } = request.body || {};
@@ -753,7 +812,7 @@ app.post(
       const { id } = request.params;
       if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Réclamation introuvable.");
       if (assigneeId !== undefined || previousAssigneeId !== undefined) {
-        if (request.user.role !== "administrateur") throw httpError(403, "Seul un administrateur peut affecter cette réclamation.");
+        if (!ADMIN_ROLES.includes(request.user.role)) throw httpError(403, "Seul un administrateur peut affecter cette réclamation.");
         if (typeof assigneeId !== "string" || !/^[1-9]\d{0,17}$/.test(assigneeId) ||
             (previousAssigneeId !== undefined && (typeof previousAssigneeId !== "string" || !/^[1-9]\d{0,17}$/.test(previousAssigneeId)))) {
           throw httpError(400, "Sélectionnez un destinataire valide.");
@@ -770,21 +829,57 @@ app.post(
         }
         const recipient = assigneeId ?? request.user.id;
         if (recipient === current) return;
-        const delegated = recipient !== request.user.id;
-        const owner = delegated
-          ? (await client.query(
-            "SELECT matricule, nom_complet FROM users_roles WHERE id = $1 AND role = 'qualite_coupe' AND active FOR SHARE",
-            [recipient]
-          )).rows[0]
-          : request.user;
-        if (!owner) throw httpError(400, "Sélectionnez un compte Qualité Coupe actif.");
-        await client.query(
-          "UPDATE reclamations SET statut = 'Prise en charge', pris_en_charge_par = $2, pris_en_charge_le = clock_timestamp() WHERE id = $1",
-          [id, recipient]
+        if (assigneeId === undefined && request.user.role === "qualite_coupe") {
+          const { rows: [offer] } = await client.query(
+            "SELECT status FROM claim_assignment_offers WHERE claim_id=$1 ORDER BY id DESC LIMIT 1", [id]
+          );
+          if (offer && ["pending", "rejected"].includes(offer.status)) {
+            throw httpError(409, "Cette réclamation doit être réaffectée par un administrateur avant une nouvelle prise en charge.");
+          }
+        }
+        const { rows: [recipientUser] } = await client.query(
+          "SELECT id, role, matricule, nom_complet FROM users_roles WHERE id=$1 AND active AND role=ANY($2::text[]) FOR SHARE",
+          [recipient, CUTTING_ROLES]
         );
-        if (delegated) await notifyClaim(client, recipient, id, "claim_assigned");
-        await recordActivity(client, request.user, current ? "claim.reassign" : delegated ? "claim.assign" : "claim.accept", {
-          claimId: id, details: { Responsable: `${owner.nom_complet} (${owner.matricule})` }
+        if (!recipientUser) throw httpError(400, "Sélectionnez un compte Qualité Coupe ou Administrateur actif.");
+
+        const { rows: previousOffers } = await client.query(
+          "UPDATE claim_assignment_offers SET status='cancelled',responded_at=clock_timestamp() WHERE claim_id=$1 AND status='pending' RETURNING id,recipient_id",
+          [id]
+        );
+        if (previousOffers.length) {
+          await client.query(
+            `UPDATE claim_notifications SET seen_at=clock_timestamp()
+             WHERE kind='claim_assignment_offer' AND seen_at IS NULL AND recipient_id=ANY($1::bigint[])
+               AND details->>'offerId'=ANY($2::text[])`,
+            [previousOffers.map(offer => offer.recipient_id), previousOffers.map(offer => String(offer.id))]
+          );
+        }
+
+        const selfAssignment = recipient === request.user.id;
+        if (selfAssignment) {
+          await client.query(
+            "UPDATE reclamations SET statut='Prise en charge',pris_en_charge_par=$2,pris_en_charge_le=clock_timestamp() WHERE id=$1",
+            [id, recipient]
+          );
+          await recordActivity(client, request.user, current ? "claim.reassign" : "claim.accept", {
+            claimId: id, details: { Responsable: `${recipientUser.nom_complet} (${recipientUser.matricule})` }
+          });
+          return;
+        }
+
+        await client.query(
+          "UPDATE reclamations SET statut='Nouvelle',pris_en_charge_par=NULL,pris_en_charge_le=NULL,treatment_submitted_at=NULL WHERE id=$1", [id]
+        );
+        const { rows: [offer] } = await client.query(
+          `INSERT INTO claim_assignment_offers (claim_id,assigned_by,recipient_id)
+           VALUES ($1,$2,$3) RETURNING id`, [id, request.user.id, recipient]
+        );
+        await notifyClaim(client, recipient, id, "claim_assignment_offer", null, {
+          offerId: String(offer.id), assignerName: request.user.nom_complet, assignerMatricule: request.user.matricule
+        });
+        await recordActivity(client, request.user, current ? "claim.reassign_offer" : "claim.assign_offer", {
+          claimId: id, details: { Destinataire: `${recipientUser.nom_complet} (${recipientUser.matricule})` }
         });
       });
       response.status(204).end();
@@ -800,10 +895,12 @@ app.post(
   requireRole("qualite_couture", "emetteur", ...CUTTING_ROLES),
   async (request, response, next) => {
     try {
-      const { source, quantite, date_heure: dateValue } = request.body || {};
+      const { source: sourceValue, quantite, date_heure: dateValue } = request.body || {};
+      const knownSources = ["Couture", "Contrôle Coupe", "Autocontrôle Coupe"];
+      const source = knownSources.find(value => value.toLocaleLowerCase("fr-FR") === String(sourceValue ?? "").trim().toLocaleLowerCase("fr-FR"));
       const date = parseDate(dateValue);
       const authorizedSource =
-        (["qualite_couture", "emetteur"].includes(request.user.role) && source === "Couture") ||
+        (["qualite_couture", "emetteur", ...ADMIN_ROLES].includes(request.user.role) && source === "Couture") ||
         (CUTTING_ROLES.includes(request.user.role) && ["Contrôle Coupe", "Autocontrôle Coupe"].includes(source));
       if (!authorizedSource) throw httpError(403, "Cette source de relevé n’est pas autorisée pour votre profil.");
       if (!Number.isSafeInteger(quantite) || quantite < 0 || quantite > 2_147_483_647 || !date) {
@@ -815,7 +912,9 @@ app.post(
           [request.params.id]
         );
         if (!claim) throw httpError(404, "Réclamation introuvable.");
-        ensureClaimAccess(request.user, claim);
+        if (claim.created_by !== request.user.id) {
+          throw httpError(403, "Seul l’émetteur de cette réclamation peut ajouter un relevé.");
+        }
         if (claim.statut === "Clôturée") throw httpError(409, "La réclamation est clôturée.");
         const added = await client.query(
           `INSERT INTO occurrences_log (reclamation_id, date_heure, source, quantite, created_by)
@@ -842,9 +941,13 @@ app.post(
            WHERE active AND (role = 'administrateur' OR id = $3)`,
           [request.params.id, JSON.stringify(details), claim.pris_en_charge_par]
         );
-        return added;
+        if (becameCritical) await enqueueCriticalClaimEmails(client, [request.params.id]);
+        else if (claim.criticite === "critique") {
+          await enqueueCriticalClaimEmailUpdate(client, request.params.id, added.rows[0].id);
+        }
+        return { id: added.rows[0].id };
       });
-      response.status(201).json({ id: inserted.rows[0].id });
+      response.status(201).json({ id: inserted.id });
     } catch (error) {
       next(error);
     }
@@ -887,7 +990,9 @@ app.post(
           [request.params.id]
         );
         if (!claim.rowCount) throw httpError(404, "Réclamation introuvable.");
-        ensureClaimAccess(request.user, claim.rows[0]);
+        if (claim.rows[0].pris_en_charge_par !== request.user.id) {
+          throw httpError(403, "Seul le responsable qui a pris en charge cette réclamation peut ajouter une action.");
+        }
         if (claim.rows[0].statut !== "Prise en charge") {
           throw httpError(409, "La réclamation doit d’abord être prise en charge.");
         }
@@ -1000,10 +1105,10 @@ async function lockActionAndClaim(client, id) {
   return { action, claim };
 }
 
-async function notifyClaim(client, recipientId, claimId, kind, description = null) {
+async function notifyClaim(client, recipientId, claimId, kind, description = null, details = {}) {
   await client.query(
-    "INSERT INTO claim_notifications (recipient_id, claim_id, kind, action_description) VALUES ($1,$2,$3,$4)",
-    [recipientId, claimId, kind, description]
+    "INSERT INTO claim_notifications (recipient_id, claim_id, kind, action_description, details) VALUES ($1,$2,$3,$4,$5)",
+    [recipientId, claimId, kind, description, JSON.stringify(details)]
   );
 }
 
@@ -1011,6 +1116,17 @@ app.get("/api/claim-notifications/next", authenticate, requireRole(...CLAIM_VIEW
   const { rows: notifications } = await pool.query(
     `SELECT id, claim_id, kind, action_description, details, (COUNT(*) OVER ())::int AS unread_count FROM claim_notifications n
      WHERE n.recipient_id = $1 AND n.seen_at IS NULL AND (
+       n.kind <> 'claim_assignment_offer' OR EXISTS (
+         SELECT 1 FROM claim_assignment_offers offer
+         WHERE offer.id=(n.details->>'offerId')::bigint AND offer.claim_id=n.claim_id
+           AND offer.recipient_id=n.recipient_id AND offer.status='pending'
+       )
+     ) AND (
+       n.kind <> 'new_claim' OR (
+         EXISTS (SELECT 1 FROM reclamations r WHERE r.id=n.claim_id AND r.statut='Nouvelle' AND r.pris_en_charge_par IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM claim_assignment_offers o WHERE o.claim_id=n.claim_id AND o.status IN ('pending','rejected'))
+       )
+     ) AND (
        n.kind <> 'claim_assigned' OR (
          EXISTS (SELECT 1 FROM reclamations r WHERE r.id = n.claim_id
                  AND r.pris_en_charge_par = n.recipient_id AND r.statut <> 'Clôturée')
@@ -1020,6 +1136,53 @@ app.get("/api/claim-notifications/next", authenticate, requireRole(...CLAIM_VIEW
      ) ORDER BY n.id LIMIT 50`, [request.user.id]
   );
   response.set("Cache-Control", "no-store").json({ notification: notifications[0] ?? null, notifications, unread: notifications[0]?.unread_count ?? 0 });
+});
+
+app.post("/api/claim-assignment-offers/:id/respond", authenticate, requireRole(...CUTTING_ROLES), async (request, response) => {
+  const { id } = request.params;
+  const { accepted, reason } = request.body || {};
+  if (!/^[1-9]\d{0,17}$/.test(id) || typeof accepted !== "boolean") {
+    throw httpError(400, "Réponse d’affectation invalide.");
+  }
+  if (!accepted && !isText(reason, 1000)) {
+    throw httpError(400, "Indiquez le motif du refus (1 000 caractères maximum).");
+  }
+  await transaction(async client => {
+    const { rows: [offer] } = await client.query(
+      `SELECT o.*,r.statut FROM claim_assignment_offers o JOIN reclamations r ON r.id=o.claim_id
+       WHERE o.id=$1 FOR UPDATE OF o,r`, [id]
+    );
+    if (!offer || offer.recipient_id !== request.user.id || offer.status !== "pending") {
+      throw httpError(404, "Cette proposition d’affectation n’est plus disponible.");
+    }
+    if (offer.statut === "Clôturée") throw httpError(409, "Cette réclamation est clôturée.");
+    const status = accepted ? "accepted" : "rejected";
+    const cleanReason = accepted ? null : reason.trim();
+    await client.query(
+      "UPDATE claim_assignment_offers SET status=$2,rejection_reason=$3,responded_at=clock_timestamp() WHERE id=$1",
+      [id, status, cleanReason]
+    );
+    if (accepted) {
+      await client.query(
+        "UPDATE reclamations SET statut='Prise en charge',pris_en_charge_par=$2,pris_en_charge_le=clock_timestamp() WHERE id=$1",
+        [offer.claim_id, request.user.id]
+      );
+      await recordActivity(client, request.user, "claim.assignment_accepted", { claimId: offer.claim_id });
+    } else {
+      await notifyClaim(client, offer.assigned_by, offer.claim_id, "claim_assignment_rejected", null, {
+        recipientName: request.user.nom_complet, recipientMatricule: request.user.matricule, reason: cleanReason
+      });
+      await recordActivity(client, request.user, "claim.assignment_rejected", {
+        claimId: offer.claim_id, details: { Motif: cleanReason }
+      });
+    }
+    await client.query(
+      `UPDATE claim_notifications SET seen_at=clock_timestamp()
+       WHERE kind='claim_assignment_offer' AND recipient_id=$1 AND details->>'offerId'=$2 AND seen_at IS NULL`,
+      [request.user.id, String(id)]
+    );
+  });
+  response.status(204).end();
 });
 
 app.post("/api/claim-notifications/:id/ack", authenticate, requireRole(...CLAIM_VIEW_ROLES), async (request, response) => {
@@ -1129,6 +1292,10 @@ const ACTIVITY_LABELS = {
   "claim.accept": "Prise en charge de réclamation",
   "claim.assign": "Affectation de réclamation",
   "claim.reassign": "Réaffectation de réclamation",
+  "claim.assign_offer": "Proposition d’affectation envoyée",
+  "claim.reassign_offer": "Proposition de réaffectation envoyée",
+  "claim.assignment_accepted": "Affectation acceptée",
+  "claim.assignment_rejected": "Affectation refusée",
   "claim.photos": "Ajout de photos",
   "claim.occurrence": "Ajout de relevé d’occurrence",
   "claim.close": "Clôture de réclamation",
@@ -1180,7 +1347,7 @@ app.post("/api/activity/pdf-export", authenticate, requireRole(...CUTTING_ROLES)
   if (project != null && (typeof project !== "string" || !isText(project, 100))) {
     throw httpError(400, "Projet invalide.");
   }
-  if (request.user.role !== "administrateur" && (claimId == null || project != null)) {
+  if (!ADMIN_ROLES.includes(request.user.role) && (claimId == null || project != null)) {
     throw httpError(403, "Vous pouvez exporter uniquement vos réclamations prises en charge.");
   }
   if (claimId != null) {
@@ -1204,10 +1371,64 @@ app.use((error, _request, response, _next) => {
 
 async function start() {
   await initialize();
+  let mailWorkerRunning = false;
+  const processCriticalMailQueue = async () => {
+    if (mailWorkerRunning || process.env.MAIL_NOTIFICATIONS_ENABLED !== "true") return;
+    mailWorkerRunning = true;
+    try {
+      for (let processed = 0; processed < 5; processed++) {
+        const { rows: [queued] } = await pool.query(
+          `WITH pending AS (
+             SELECT q.id FROM critical_claim_email_queue q
+             WHERE q.sent_at IS NULL AND q.attempts < 10 AND q.next_attempt_at <= clock_timestamp()
+               AND (q.email_type = 'initial' OR EXISTS (
+                 SELECT 1 FROM critical_claim_email_queue initial
+                 WHERE initial.claim_id=q.claim_id AND initial.email_type='initial'
+                   AND initial.sent_at IS NOT NULL
+               ))
+             ORDER BY q.id FOR UPDATE SKIP LOCKED LIMIT 1
+           )
+           UPDATE critical_claim_email_queue q SET attempts=q.attempts+1,
+             next_attempt_at=clock_timestamp()+interval '5 minutes'
+           FROM pending WHERE q.id=pending.id RETURNING q.id,q.claim_id,q.attempts,q.email_type,q.occurrence_id,
+             (SELECT initial.message_id FROM critical_claim_email_queue initial
+              WHERE initial.claim_id=q.claim_id AND initial.email_type='initial' LIMIT 1) AS initial_message_id`
+        );
+        if (!queued) break;
+        try {
+          const messageId = await sendCriticalClaimEmail(pool, queued.claim_id, {
+            update: queued.email_type === "update",
+            occurrenceId: queued.occurrence_id,
+            inReplyTo: queued.initial_message_id
+          });
+          await pool.query(
+            "UPDATE critical_claim_email_queue SET sent_at=clock_timestamp(),message_id=$2,last_error=NULL WHERE id=$1",
+            [queued.id, messageId]
+          );
+        } catch (error) {
+          const retryMinutes = Math.min(360, 5 * (2 ** Math.min(queued.attempts - 1, 6)));
+          await pool.query(
+            `UPDATE critical_claim_email_queue SET last_error=$2,
+               next_attempt_at=clock_timestamp()+($3::text || ' minutes')::interval WHERE id=$1`,
+            [queued.id, String(error.message || error).slice(0, 500), retryMinutes]
+          );
+          console.error(`Envoi d’alerte critique échoué pour la réclamation ${queued.claim_id}; nouvelle tentative planifiée.`);
+        }
+      }
+    } catch (error) {
+      console.error("Traitement de la file d’alertes e-mail échoué:", error.message || error);
+    } finally {
+      mailWorkerRunning = false;
+    }
+  };
+  void processCriticalMailQueue();
+  const mailWorkerTimer = setInterval(processCriticalMailQueue, 15000);
+  mailWorkerTimer.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`API des réclamations démarrée sur le port ${PORT}.`);
   });
   const shutdown = () => {
+    clearInterval(mailWorkerTimer);
     server.close(() => pool.end().then(() => process.exit(0)));
   };
   process.on("SIGTERM", shutdown);

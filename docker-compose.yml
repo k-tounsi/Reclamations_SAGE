@@ -15,7 +15,9 @@ services:
     restart: unless-stopped
 
   api:
-    build: ./api
+    build:
+      context: .
+      dockerfile: api/Dockerfile
     environment:
       PGHOST: db
       PGPORT: 5432
@@ -26,6 +28,12 @@ services:
       RH_SERVICE_MATRICULE: ${RH_SERVICE_MATRICULE:-}
       RH_SERVICE_PASSWORD: ${RH_SERVICE_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_NOTIFICATIONS_ENABLED: ${MAIL_NOTIFICATIONS_ENABLED:-false}
+      MAIL_TEST_MODE: ${MAIL_TEST_MODE:-true}
       DEFAULT_ACCOUNTS_SQL: /bootstrap/default-accounts.sql
     volumes:
       - ./bootstrap:/bootstrap:ro
