@@ -317,6 +317,7 @@ body:has(.login-shell){background:#041f19}
 .claim-status{white-space:nowrap}
 .claim-status.status-progress{background:#fff1d9;color:#78470e}
 .claim-status.status-closed{background:#000;color:#fff}
+.claim-status.status-nonconforming{background:#fde9e9;color:#a1262e}
 .claim-form .form-section{margin:0 0 14px;padding:clamp(16px,2.5vw,26px);border:1px solid #dce8e1}
 .claim-form .form-section label{margin-block:0 5px}
 .claim-form #recid:empty{display:none}

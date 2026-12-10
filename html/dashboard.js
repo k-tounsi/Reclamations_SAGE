@@ -39,7 +39,7 @@ function dashboardData(claims,occurrences,{project,days},today){
  const start=days?today-(days-1)*dashboardDayMs:dated.reduce((first,row)=>Math.min(first,row.day),today);
  const selected=dated.filter(row=>row.day>=start&&row.day<=today);
  const rows=selected.map(row=>row.claim);
- const status=new Map([["Nouvelle",0],["Prise en charge",0],["En attente de validation",0],["Clôturée",0]]);
+ const status=new Map([["Nouvelle",0],["Prise en charge",0],["En attente de validation",0],["Clôturée",0],[nonconformingClosureLabel,0]]);
  const defects=new Map(),projects=new Map(),claimIds=new Map();
  for(const claim of rows){
   const label=claimStatusLabel(claim);
@@ -68,7 +68,7 @@ function dashboardData(claims,occurrences,{project,days},today){
 
 function dashboardContent(){
  const {rows,status,bins,interval,defects,projects}=dashboardData(S.recs,S.occ,dashboardFilters,dashboardToday());
- const total=rows.length,closed=status.get("Clôturée"),percentage=total?Math.round(100*closed/total):0;
+ const total=rows.length,closed=status.get("Clôturée")+status.get(nonconformingClosureLabel),percentage=total?Math.round(100*closed/total):0;
  const critical=rows.filter(claim=>claim.criticite==="critique").length;
  const metrics=[
   ["list","Réclamations",dashboardCount.format(total),""],
@@ -126,7 +126,7 @@ function dashboardTrend(bins,interval){
 }
 
 function dashboardStatusChart(status,total){
- const colors=["#55718c","#c78629","#8669aa","#1b7b59"];
+ const colors=["#55718c","#c78629","#8669aa","#1b7b59","#a1262e"];
  let offset=0;
  const values=[...status].map(([label,count],i)=>{
   const end=offset+count/total*100;

@@ -58,7 +58,8 @@ function describeClaimNotification(task){
   review_requested:["Traitement à évaluer",`Les actions de ${reference} sont prêtes. Jugez leur efficacité dans le dossier.`,"info"],
   action_rejected:["Action à reprendre",`L’émetteur a jugé non efficace l’action « ${task.action_description} » de ${reference}. Elle est de nouveau en cours.`,"warning"],
   claim_assigned:["Nouvelle réclamation affectée",`La réclamation ${reference} vous a été affectée.`,"info"],
-  claim_closed:["Réclamation clôturée",`L’émetteur a validé toutes les actions de ${reference}.`,"success"]
+  claim_closed:["Réclamation clôturée",`L’émetteur a validé toutes les actions de ${reference}.`,"success"],
+  claim_closed_nonconforming_defect:["Réclamation clôturée",`La réclamation ${reference} a été clôturée pour défaut non conforme.`,"info"]
  };
  const [title,message,icon]=Object.hasOwn(messages,task.kind)?messages[task.kind]:["Notification",`Une mise à jour concerne ${reference}.`,"info"];
  return {title,message,icon,claimId:task.claim_id,kind:task.kind,ackUrl:`/api/claim-notifications/${task.id}/ack`};
@@ -82,7 +83,7 @@ async function readNotifications(){
  setNotificationBadge((critical.unread??alerts.length)+(workflow.unread??tasks.length));
  return [...alerts.map(describeCriticalAlert),...tasks.map(describeClaimNotification)];
 }
-const opensNotificationClaim=item=>["new_claim","review_requested","action_rejected","claim_assigned","occurrence_added","claim_assignment_rejected"].includes(item.kind);
+const opensNotificationClaim=item=>["new_claim","review_requested","action_rejected","claim_assigned","occurrence_added","claim_assignment_rejected","claim_closed_nonconforming_defect"].includes(item.kind);
 const acknowledgeNotification=item=>api(item.ackUrl,{method:"POST"});
 function soundNotification(){try{playCriticalAlert()}catch{}}
 

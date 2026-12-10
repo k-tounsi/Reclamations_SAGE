@@ -266,11 +266,13 @@ const pageIcons={dash:"grid",list:"list",new:"declare",audit:"shield",activity:"
 function sectionTitle(icon,title){
  return `<h2 class="section-title"><span>${loginIcon(icon)}</span>${title}</h2>`;
 }
+const nonconformingClosureLabel="Clôturée · Défaut non conforme";
 function claimStatusLabel(claim){
+ if(claim.statut==="Clôturée"&&claim.closure_reason==="nonconforming_defect")return nonconformingClosureLabel;
  return claim.treatment_submitted_at?"En attente de validation":claim.statut;
 }
 function statusBadge(status){
- const style={"Nouvelle":"status-new","Prise en charge":"status-progress","En attente de validation":"status-review","Clôturée":"status-closed"}[status]||"";
+ const style={"Nouvelle":"status-new","Prise en charge":"status-progress","En attente de validation":"status-review","Clôturée":"status-closed",[nonconformingClosureLabel]:"status-nonconforming"}[status]||"";
  return `<span class="b claim-status ${style}">${esc(status)}</span>`;
 }
 function emptyState(icon,title){
@@ -298,7 +300,7 @@ function list(){
  <label>Rechercher<input id="q" type="search" placeholder="Ex. REC-0001, coupe irrégulière" value="${esc(filters.query)}" oninput="filterList()"></label>
  </div></div><div class="claim-filter-box"><h3>${loginIcon("sliders")} Filtres</h3><div class="claim-filter-fields">
  <label>Projet<select id="project" onchange="filterList()"><option value="">Tous les projets</option>${opts(PROJ,filters.project)}</select></label>
- <label>Statut<select id="status" onchange="filterList()"><option value="">Tous les statuts</option>${opts(["Nouvelle","Prise en charge","En attente de validation","Clôturée"],filters.status)}</select></label>
+ <label>Statut<select id="status" onchange="filterList()"><option value="">Tous les statuts</option>${opts(["Nouvelle","Prise en charge","En attente de validation","Clôturée",nonconformingClosureLabel],filters.status)}</select></label>
  <label>Tri<select id="order" onchange="filterList()"><option value="recent">Plus récentes</option><option value="old" ${filters.order==="old"?"selected":""}>Plus anciennes</option></select></label>
  </div></div><div class="claim-filter-box claim-filter-actions"><h3>${loginIcon("treat")} Actions</h3>
  <button type="button" class="icon-button-label" onclick="resetFilters()">${loginIcon("reset")} Réinitialiser</button>
@@ -307,7 +309,20 @@ function list(){
  <section class="card result-panel"><header class="section-heading claim-result-heading">${sectionTitle("folder","Dossiers")}
  ${canHandleClaims()?`<label for="claim-group">Afficher<select id="claim-group" onchange="filterList()">
  <option value="">Toutes les réclamations</option>${Object.entries(claimGroupLabels).map(([value,label])=>`<option value="${value}" ${filters.group===value?"selected":""}>${label}</option>`).join("")}</select></label>`:""}
+ <button type="button" id="refresh-claims" class="icon-button-label" onclick="refreshClaimList(this)">${loginIcon("reset")} Actualiser</button>
  <p id="result-count" class="count-label" role="status"></p></header><div id="claim-results" aria-label="Liste des réclamations"></div></section>`;
+}
+async function refreshClaimList(button){
+ if(button.disabled)return;
+ const restoreFocus=document.activeElement===button;
+ button.disabled=true;
+ try{
+  await refresh();
+  if(tab!=="list"||sel!=null)return;
+  render();
+  if(restoreFocus)$("#refresh-claims")?.focus();
+  notice("Liste des réclamations actualisée.");
+ }catch(error){failure(error)}finally{button.disabled=false}
 }
 function resetFilters(){
  Object.assign(filters,{query:"",emitter:"",project:"",status:"",order:"recent",group:""});
@@ -871,6 +886,7 @@ function detail(r){
  ${canExportClaim(r)?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(claimStatusLabel(r))} <span id="claim-detail-criticality">${criticalityBadge(r.criticite)}</span> ${claimOccurrence(r)}</div></header>
  <dl class="g claim-facts">${[["Ligne / Coiffe",lineCover(r)],["Version",r.version],["Équipe",r.equipe],["Émetteur",claimEmitter(r)],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
  ${r.assignee_name?`<p>Responsable de la prise en charge <strong>${esc(r.assignee_name)}</strong></p>`:""}
+ ${isAdmin()&&r.statut!=="Clôturée"?`<p><button type="button" onclick="closeNonconformingDefect('${r.id}',this)">Clôturer pour défaut non conforme</button></p>`:""}
  ${r.pending_assignee_name?`<p class="defect-reaction">En attente de réponse de <strong>${esc(r.pending_assignee_name)}</strong>. Affectation proposée par ${esc(r.pending_assigner_name)} (${esc(r.pending_assigner_matricule)}).</p>`:""}
  ${r.assignment_rejection_reason?`<p class="login-error">Motif du dernier refus d’affectation : ${esc(r.assignment_rejection_reason)}</p>`:""}
  ${r.statut!=="Clôturée"&&(isAdmin()||(cp&&!r.assigned&&!r.pending_assignee_name&&!r.assignment_rejection_reason))?`<p>${isAdmin()
@@ -1096,6 +1112,17 @@ async function submitTreatment(id,button){
   await refresh();
   render();
   notice("Traitement envoyé à l’émetteur.");
+ }catch(error){failure(error)}finally{button.disabled=false}
+}
+async function closeNonconformingDefect(id,button){
+ if(button.disabled)return;
+ button.disabled=true;
+ try{
+  if(!await confirmAction("Clôturer cette réclamation pour défaut non conforme ? L’émetteur sera notifié.","Clôturer"))return;
+  await api(`/api/reclamations/${id}/close-nonconforming-defect`,{method:"POST"});
+  await refresh();
+  render();
+  notice("Réclamation clôturée pour défaut non conforme.");
  }catch(error){failure(error)}finally{button.disabled=false}
 }
 async function judge(id,effective,button){

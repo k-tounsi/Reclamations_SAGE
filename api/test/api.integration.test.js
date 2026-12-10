@@ -755,3 +755,62 @@ test("account bootstrap, manual creation, lockout and password reset", async () 
   );
   assert.deepEqual(excluded.rows, []);
 });
+
+test("only administrators can close new and assigned claims for a nonconforming defect", async () => {
+  const emitter = await login("QC001", process.env.INITIAL_COUTURE_PASSWORD);
+  const pilot = await login("QP001", process.env.INITIAL_COUPE_PASSWORD);
+  const admin = await login("AD001", "AdminFixturePassword");
+  for (const status of ["Nouvelle", "Prise en charge"]) {
+    const { rows: [{ id }] } = await pool.query(
+      `INSERT INTO reclamations (projet, type_coiffe, version, ligne, equipe, detecte_par, heure_detection,
+          type_defaut, categorie, quantite_initiale, statut, created_by, pris_en_charge_par, treatment_submitted_at)
+       SELECT 'P6', 'SA/FSB/DAV', 'Test', 'SA/FSB/DAV', 'Équipe A', emitter.nom_complet, '10:30',
+          'Coupe', 'Test', 1, $1, emitter.id, CASE WHEN $1 = 'Prise en charge' THEN pilot.id END,
+          CASE WHEN $1 = 'Prise en charge' THEN NOW() END
+       FROM users_roles emitter CROSS JOIN users_roles pilot
+       WHERE emitter.matricule = 'QC001' AND pilot.matricule = 'QP001'
+       RETURNING id`, [status]
+    );
+    await pool.query(
+      `INSERT INTO claim_notifications (recipient_id, claim_id, kind)
+       SELECT created_by, id, 'review_requested' FROM reclamations WHERE id = $1`, [id]
+    );
+    if (status === "Nouvelle") {
+      const { rows: [{ recipient_id: assigneeId }] } = await pool.query(
+        `INSERT INTO claim_assignment_offers (claim_id, assigned_by, recipient_id, status, rejection_reason)
+         SELECT $1, admin.id, pilot.id, 'rejected', 'Trop de charge de travail'
+         FROM users_roles admin CROSS JOIN users_roles pilot
+         WHERE admin.matricule = 'AD001' AND pilot.matricule = 'QP001'
+         RETURNING recipient_id`, [id]
+      );
+      const claimState = async () => {
+        const state = await (await request("/api/state", { cookie: admin.cookie })).json();
+        return state.recs.find(claim => claim.id === id);
+      };
+      assert.equal((await claimState()).assignment_rejection_reason, "Trop de charge de travail");
+      const reassignment = await request(`/api/reclamations/${id}/accept`, {
+        cookie: admin.cookie, method: "POST", body: { assigneeId }
+      });
+      assert.equal(reassignment.status, 204);
+      const pending = await claimState();
+      assert.equal(pending.pending_assignee_id, assigneeId);
+      assert.equal(pending.assignment_rejection_reason, null);
+    }
+    const close = cookie => request(`/api/reclamations/${id}/close-nonconforming-defect`, { cookie, method: "POST" });
+    assert.equal((await close(pilot.cookie)).status, 403);
+    assert.equal((await close(emitter.cookie)).status, 403);
+    const attempts = await Promise.all([close(admin.cookie), close(admin.cookie)]);
+    assert.deepEqual(attempts.map(response => response.status).sort(), [204, 409]);
+
+    const state = await (await request("/api/state", { cookie: emitter.cookie })).json();
+    const claim = state.recs.find(claim => claim.id === id);
+    assert.equal(claim.statut, "Clôturée");
+    assert.equal(claim.assigned, status === "Prise en charge");
+    assert.equal(claim.pending_assignee_id, null);
+    assert.equal(claim.closure_reason, "nonconforming_defect");
+    assert.equal(claim.treatment_submitted_at, null);
+    const notices = await (await request("/api/claim-notifications/next", { cookie: emitter.cookie })).json();
+    assert.deepEqual(notices.notifications.filter(notice => notice.claim_id === id).map(notice => notice.kind),
+      ["claim_closed_nonconforming_defect"]);
+  }
+});

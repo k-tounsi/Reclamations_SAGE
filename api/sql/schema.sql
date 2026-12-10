@@ -201,6 +201,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_critical_claim_email_update_once
 CREATE INDEX IF NOT EXISTS idx_critical_claim_email_queue_pending
     ON critical_claim_email_queue (next_attempt_at, id) WHERE sent_at IS NULL;
 ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS treatment_submitted_at TIMESTAMPTZ;
+ALTER TABLE reclamations ADD COLUMN IF NOT EXISTS closure_reason TEXT
+    CHECK (closure_reason IN ('nonconforming_defect'));
 
 CREATE TABLE IF NOT EXISTS claim_notifications (
     id BIGSERIAL PRIMARY KEY,
@@ -228,7 +230,7 @@ CREATE INDEX IF NOT EXISTS idx_claim_assignment_recipient_pending
     ON claim_assignment_offers (recipient_id,id) WHERE status='pending';
 ALTER TABLE claim_notifications DROP CONSTRAINT IF EXISTS claim_notifications_kind_check;
 ALTER TABLE claim_notifications ADD CONSTRAINT claim_notifications_kind_check
-    CHECK (kind IN ('review_requested', 'action_rejected', 'claim_closed', 'claim_assigned', 'occurrence_added', 'new_claim', 'claim_assignment_offer', 'claim_assignment_rejected'));
+    CHECK (kind IN ('review_requested', 'action_rejected', 'claim_closed', 'claim_closed_nonconforming_defect', 'claim_assigned', 'occurrence_added', 'new_claim', 'claim_assignment_offer', 'claim_assignment_rejected'));
 
 CREATE INDEX IF NOT EXISTS idx_claim_notifications_unseen
     ON claim_notifications (recipient_id, id) WHERE seen_at IS NULL;

@@ -228,13 +228,16 @@ async function queryState(user) {
               to_char(heure_detection, 'HH24:MI') AS heure_detection,
               date_emission, type_defaut, categorie, code_defaut, quantite_initiale, criticite, defect_reaction,
               r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut, treatment_submitted_at,
-              pris_en_charge_par IS NOT NULL AS assigned, pris_en_charge_par AS owner_id,
+              r.closure_reason, pris_en_charge_par IS NOT NULL AS assigned, pris_en_charge_par AS owner_id,
               (SELECT nom_complet FROM users_roles WHERE id = r.pris_en_charge_par) AS assignee_name,
               (SELECT o.recipient_id FROM claim_assignment_offers o WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assignee_id,
               (SELECT u.nom_complet FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.recipient_id WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assignee_name,
               (SELECT u.nom_complet FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.assigned_by WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assigner_name,
               (SELECT u.matricule FROM claim_assignment_offers o JOIN users_roles u ON u.id=o.assigned_by WHERE o.claim_id=r.id AND o.status='pending' ORDER BY o.id DESC LIMIT 1) AS pending_assigner_matricule,
-              (SELECT o.rejection_reason FROM claim_assignment_offers o WHERE o.claim_id=r.id AND o.status='rejected' ORDER BY o.id DESC LIMIT 1) AS assignment_rejection_reason,
+              CASE WHEN r.statut = 'Nouvelle' AND r.pris_en_charge_par IS NULL THEN (
+                SELECT CASE WHEN o.status = 'rejected' THEN o.rejection_reason END
+                FROM claim_assignment_offers o WHERE o.claim_id=r.id ORDER BY o.id DESC LIMIT 1
+              ) END AS assignment_rejection_reason,
               CASE WHEN r.pris_en_charge_par IS NOT NULL THEN COALESCE(r.pris_en_charge_le, (
                 SELECT occurred_at FROM activity_log
                 WHERE claim_id = r.id AND event_type IN ('claim.accept', 'claim.assign', 'claim.reassign')
@@ -1209,14 +1212,18 @@ app.post("/api/claim-assignment-offers/:id/respond", authenticate, requireRole(.
     throw httpError(400, "Indiquez le motif du refus (1 000 caractères maximum).");
   }
   await transaction(async client => {
-    const { rows: [offer] } = await client.query(
-      `SELECT o.*,r.statut FROM claim_assignment_offers o JOIN reclamations r ON r.id=o.claim_id
-       WHERE o.id=$1 FOR UPDATE OF o,r`, [id]
+    const { rows: [claim] } = await client.query(
+      `SELECT statut FROM reclamations
+       WHERE id = (SELECT claim_id FROM claim_assignment_offers WHERE id = $1 AND recipient_id = $2)
+       FOR UPDATE`, [id, request.user.id]
     );
-    if (!offer || offer.recipient_id !== request.user.id || offer.status !== "pending") {
+    const { rows: [offer] } = await client.query(
+      "SELECT * FROM claim_assignment_offers WHERE id = $1 AND recipient_id = $2 FOR UPDATE", [id, request.user.id]
+    );
+    if (!claim || !offer || offer.status !== "pending") {
       throw httpError(404, "Cette proposition d’affectation n’est plus disponible.");
     }
-    if (offer.statut === "Clôturée") throw httpError(409, "Cette réclamation est clôturée.");
+    if (claim.statut === "Clôturée") throw httpError(409, "Cette réclamation est clôturée.");
     const status = accepted ? "accepted" : "rejected";
     const cleanReason = accepted ? null : reason.trim();
     await client.query(
@@ -1253,6 +1260,31 @@ app.post("/api/claim-notifications/:id/ack", authenticate, requireRole(...CLAIM_
     "UPDATE claim_notifications SET seen_at = clock_timestamp() WHERE id = $1 AND recipient_id = $2 AND seen_at IS NULL",
     [id, request.user.id]
   );
+  response.status(204).end();
+});
+
+app.post("/api/reclamations/:id/close-nonconforming-defect", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
+  const { id } = request.params;
+  if (!/^[1-9]\d{0,17}$/.test(id)) throw httpError(404, "Réclamation introuvable.");
+  await transaction(async client => {
+    const { rows: [claim] } = await client.query(
+      "SELECT statut, created_by FROM reclamations WHERE id = $1 FOR UPDATE", [id]
+    );
+    if (!claim) throw httpError(404, "Réclamation introuvable.");
+    if (claim.statut === "Clôturée") throw httpError(409, "Cette réclamation est déjà clôturée.");
+    await client.query(
+      "UPDATE reclamations SET statut = 'Clôturée', closure_reason = 'nonconforming_defect', treatment_submitted_at = NULL WHERE id = $1", [id]
+    );
+    await client.query(
+      "UPDATE claim_assignment_offers SET status='cancelled',responded_at=clock_timestamp() WHERE claim_id=$1 AND status='pending'", [id]
+    );
+    await client.query(
+      `UPDATE claim_notifications SET seen_at = clock_timestamp()
+       WHERE claim_id = $1 AND seen_at IS NULL AND kind IN ('review_requested', 'action_rejected', 'claim_assignment_offer')`, [id]
+    );
+    await notifyClaim(client, claim.created_by, id, "claim_closed_nonconforming_defect");
+    await recordActivity(client, request.user, "claim.close_nonconforming_defect", { claimId: id });
+  });
   response.status(204).end();
 });
 
@@ -1360,6 +1392,7 @@ const ACTIVITY_LABELS = {
   "claim.photos": "Ajout de photos",
   "claim.occurrence": "Ajout de relevé d’occurrence",
   "claim.close": "Clôture de réclamation",
+  "claim.close_nonconforming_defect": "Clôture pour défaut non conforme",
   "claim.submit_treatment": "Envoi du traitement à l’émetteur",
   "action.create": "Ajout d’action",
   "action.edit": "Modification d’action",

@@ -3,10 +3,7 @@ const path = require("node:path");
 const nodemailer = require("nodemailer");
 const puppeteer = require("puppeteer-core");
 
-const RECIPIENTS = [
-  "k.tounsi@sagetunisia.com", "y.khaloui@sagetunisia.com", "s.nasraoui@sagetunisia.com",
-  "a.maaroufi@sagetunisia.com", "a.meddeb@sagetunisia.com", "w.selmi@sageautomotivetunisia.com"
-];
+const RECIPIENT = "a.meddeb@sagetunisia.com";
 const GREEN = "#075b43";
 const LOGO = path.join(__dirname, "..", "assets", "sage-logo.png");
 
@@ -110,7 +107,7 @@ async function sendCriticalClaimEmail(pool, claimId, { update = false, occurrenc
   const updateNotice = update && newOccurrence
     ? `<div style="margin:0 0 18px;padding:14px 16px;border-left:4px solid ${GREEN};background:#eff7f2"><strong>Mise à jour · nouveau relevé</strong><br>${escapeHtml(newOccurrence.source)} · ${escapeHtml(formatDate(newOccurrence.date_heure))} · Quantité : ${escapeHtml(newOccurrence.quantite)}</div>` : "";
   const sent = await transporter.sendMail({
-    from: { name: "SAGE · Alerte Qualité", address: user }, to: RECIPIENTS,
+    from: { name: "SAGE · Alerte Qualité", address: user }, to: RECIPIENT,
     subject: `${testMode ? "[TEST] " : ""}⚠️ Criticité critique · ${reference} · ${claim.projet}`,
     ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
     text: `${testMode ? "[TEST] COURRIEL DE TEST\n\n" : ""}${update ? `Mise à jour de la réclamation critique ${reference}. ` : `La réclamation ${reference} est en criticité critique. `}${occurrenceText}Projet: ${claim.projet}. Défaut: ${defect}. Émetteur: ${claim.emitter_name} (${claim.emitter_matricule}). Le PDF complet et actualisé est joint.`,
