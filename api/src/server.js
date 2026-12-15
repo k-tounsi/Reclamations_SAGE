@@ -1411,8 +1411,7 @@ const ACTIVITY_LABELS = {
   "action.status": "Changement de statut d’action",
   "action.evaluate": "Validation d’efficacité",
   "action.reject": "Action jugée non efficace",
-  "audit.update": "Enregistrement d’un constat d’audit terrain",
-  "export.pdf": "Préparation d’un export PDF"
+  "audit.update": "Enregistrement d’un constat d’audit terrain"
 };
 
 app.get("/api/activity", authenticate, requireRole(...ADMIN_ROLES), async (request, response) => {
@@ -1460,9 +1459,6 @@ app.post("/api/activity/pdf-export", authenticate, requireRole(...CUTTING_ROLES)
     if (!claim) throw httpError(404, "Réclamation introuvable.");
     ensureClaimAccess(request.user, claim);
   }
-  await recordActivity(pool, request.user, "export.pdf", {
-    claimId, details: project ? { Projet: project } : { Périmètre: claimId ? "Dossier individuel" : "Liste des réclamations" }
-  });
   response.status(204).end();
 });
 

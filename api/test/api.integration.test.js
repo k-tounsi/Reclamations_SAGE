@@ -480,7 +480,9 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   assert.ok(!journal.entries.some(entry => entry.event_type === "session.login"));
   assert.equal(Object.hasOwn(journal.types, "session.login"), false);
   assert.equal((await request("/api/activity?type=session.login", { cookie: admin.cookie })).status, 400);
-  assert.equal(journal.entries[0].event_type, "export.pdf");
+  assert.equal(Object.hasOwn(journal.types, "export.pdf"), false);
+  assert.ok(!journal.entries.some(entry => entry.event_type === "export.pdf"));
+  assert.equal((await request("/api/activity?type=export.pdf", { cookie: admin.cookie })).status, 400);
   const creation = journal.entries.find(entry => entry.event_type === "claim.create" && entry.claim_id === claimId);
   assert.equal(creation.actor_matricule, "QC001");
   assert.equal(creation.actor_name, "QC001");
