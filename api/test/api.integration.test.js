@@ -233,12 +233,18 @@ test("health, authentication, role boundaries and complaint lifecycle work", asy
   const admin = await login("AD001", "AdminFixturePassword");
   assert.equal(admin.response.status, 200);
   assert.deepEqual((await view(admin.cookie)).recs.map(row => row.id), [claimId, otherId]);
+  const adminNewClaims = await request("/api/claim-notifications/next", { cookie: admin.cookie }).then(response => response.json());
+  assert.deepEqual(adminNewClaims.notifications.filter(item => item.kind === "new_claim").map(item => item.claim_id), [claimId, otherId]);
+  const coupeNewClaims = await request("/api/claim-notifications/next", { cookie: coupeLogin.cookie }).then(response => response.json());
+  assert.ok(!coupeNewClaims.notifications.some(item => item.kind === "new_claim"));
   assert.deepEqual((await view(coupeLogin.cookie)).recs.map(row => row.id), [claimId, otherId]);
   const take = await request(`/api/reclamations/${claimId}/accept`, {
     cookie: admin.cookie,
     method: "POST"
   });
   assert.equal(take.status, 204);
+  const afterTakeNotices = await request("/api/claim-notifications/next", { cookie: admin.cookie }).then(response => response.json());
+  assert.ok(afterTakeNotices.notifications.some(item => item.kind === "new_claim" && item.claim_id === claimId));
   assert.deepEqual((await view(coupeLogin.cookie)).recs.map(row => row.id), [claimId, otherId]);
   const { users } = await request("/api/users", { cookie: admin.cookie }).then(response => response.json());
   const coupeUser = users.find(user => user.matricule === "QP001");

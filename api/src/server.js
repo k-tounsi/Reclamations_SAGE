@@ -839,7 +839,7 @@ app.post("/api/reclamations", authenticate, requireRole(...CLAIM_CREATOR_ROLES),
       await client.query(
         `INSERT INTO claim_notifications (recipient_id, claim_id, kind)
          SELECT id, $1, 'new_claim' FROM users_roles
-         WHERE role = 'qualite_coupe' AND active`, [row.id]
+         WHERE role IN ('administrateur', 'super_admin') AND active`, [row.id]
       );
       const criticalIds = await applyDailyCriticality(client, row.id, claim, request.user);
       if (claim.criticite === "critique") criticalIds.push(row.id);
@@ -1197,9 +1197,9 @@ app.get("/api/claim-notifications/next", authenticate, requireRole(...CLAIM_VIEW
            AND offer.recipient_id=n.recipient_id AND offer.status='pending'
        )
      ) AND (
-       n.kind <> 'new_claim' OR (
-         EXISTS (SELECT 1 FROM reclamations r WHERE r.id=n.claim_id AND r.statut='Nouvelle' AND r.pris_en_charge_par IS NULL)
-         AND NOT EXISTS (SELECT 1 FROM claim_assignment_offers o WHERE o.claim_id=n.claim_id AND o.status IN ('pending','rejected'))
+       n.kind <> 'new_claim' OR EXISTS (
+         SELECT 1 FROM users_roles recipient
+         WHERE recipient.id=n.recipient_id AND recipient.role IN ('administrateur','super_admin')
        )
      ) AND (
        n.kind <> 'claim_assigned' OR (
