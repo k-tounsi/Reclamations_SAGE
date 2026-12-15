@@ -4,6 +4,7 @@ const { isIP } = require("node:net");
 const path = require("node:path");
 const bcrypt = require("bcryptjs");
 const { sendCriticalClaimEmail } = require("./critical-mail");
+const { sendRepeatedClaimEmail } = require("./repeated-mail");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const helmet = require("helmet");
@@ -227,6 +228,8 @@ async function queryState(user) {
               emitter.nom_complet AS emitter_name, emitter.matricule AS emitter_matricule,
               to_char(heure_detection, 'HH24:MI') AS heure_detection,
               date_emission, type_defaut, categorie, code_defaut, quantite_initiale, criticite, defect_reaction,
+              (SELECT COUNT(*)::int FROM reclamations earlier
+               WHERE earlier.projet=r.projet AND earlier.code_defaut=r.code_defaut AND earlier.id<=r.id) AS claim_repetition_number,
               r.photo_url IS NOT NULL AS legacy_photo, r.annotations_json, commentaires, statut, treatment_submitted_at,
               r.closure_reason, pris_en_charge_par IS NOT NULL AS assigned, pris_en_charge_par AS owner_id,
               (SELECT nom_complet FROM users_roles WHERE id = r.pris_en_charge_par) AS assignee_name,
@@ -778,13 +781,14 @@ app.get("/api/reclamations/occurrence-count", authenticate, requireRole(...CLAIM
 
 app.post("/api/reclamations", authenticate, requireRole(...CLAIM_CREATOR_ROLES), parsePhotoJson, async (request, response, next) => {
   try {
-    if (Number.isInteger(request.body?.quantite_initiale) && request.body.quantite_initiale < 5) {
-      throw httpError(400, "La réclamation exige au moins 5 pièces non conformes.");
+    if (Number.isInteger(request.body?.quantite_initiale) && request.body.quantite_initiale < 1) {
+      throw httpError(400, "La réclamation exige au moins 1 pièce non conforme.");
     }
     if (!validateClaim(request.body, isDefectCode)) throw httpError(400, "Les champs de la réclamation sont invalides.");
     // Historical claims retain their separate cover value for recurrence reporting.
     const claim = { ...request.body, type_coiffe: "" };
     const result = await transaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${claim.projet}:${claim.code_defaut}`]);
       await requireProjectVersion(client, claim);
       const { rows: [defect] } = await client.query(
         'SELECT code, "group", label, reaction FROM defect_catalog WHERE code = $1 AND active FOR SHARE',
@@ -817,6 +821,13 @@ app.post("/api/reclamations", authenticate, requireRole(...CLAIM_CREATOR_ROLES),
         ]
       );
       const row = inserted.rows[0];
+      const { rows: [repetition] } = await client.query(
+        "SELECT COUNT(*)::int AS count FROM reclamations WHERE projet=$1 AND code_defaut=$2",
+        [claim.projet, defect.code]
+      );
+      if (repetition.count === 5) await client.query(
+        "INSERT INTO repeated_claim_email_queue (claim_id) VALUES ($1) ON CONFLICT DO NOTHING", [row.id]
+      );
       await client.query(
         `INSERT INTO occurrences_log (reclamation_id, date_heure, source, quantite, created_by)
          VALUES ($1, $2, 'Couture', $3, $4)`,
@@ -1516,13 +1527,43 @@ async function start() {
     }
   };
   void processCriticalMailQueue();
+  let repeatedMailRunning = false;
+  const processRepeatedMailQueue = async () => {
+    if (repeatedMailRunning || process.env.MAIL_NOTIFICATIONS_ENABLED !== "true") return;
+    repeatedMailRunning = true;
+    try {
+      const { rows: [queued] } = await pool.query(`WITH pending AS (
+        SELECT id FROM repeated_claim_email_queue
+        WHERE sent_at IS NULL AND attempts < 10 AND next_attempt_at <= clock_timestamp()
+        ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+      ) UPDATE repeated_claim_email_queue q SET attempts=q.attempts+1,
+        next_attempt_at=clock_timestamp()+interval '5 minutes'
+        FROM pending WHERE q.id=pending.id RETURNING q.id,q.claim_id,q.attempts`);
+      if (!queued) return;
+      try {
+        await sendRepeatedClaimEmail(pool, queued.claim_id);
+        await pool.query("UPDATE repeated_claim_email_queue SET sent_at=clock_timestamp(),last_error=NULL WHERE id=$1", [queued.id]);
+      } catch (error) {
+        const retryMinutes = Math.min(360, 5 * (2 ** Math.min(queued.attempts - 1, 6)));
+        await pool.query(`UPDATE repeated_claim_email_queue SET last_error=$2,
+          next_attempt_at=clock_timestamp()+($3::text || ' minutes')::interval WHERE id=$1`,
+          [queued.id, String(error.message || error).slice(0,500), retryMinutes]);
+        console.error(`Envoi d’alerte de répétition échoué pour la réclamation ${queued.claim_id}.`);
+      }
+    } catch (error) { console.error("Traitement des alertes de répétition échoué:", error); }
+    finally { repeatedMailRunning = false; }
+  };
+  void processRepeatedMailQueue();
   const mailWorkerTimer = setInterval(processCriticalMailQueue, 15000);
+  const repeatedMailTimer = setInterval(processRepeatedMailQueue, 15000);
   mailWorkerTimer.unref();
+  repeatedMailTimer.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`API des réclamations démarrée sur le port ${PORT}.`);
   });
   const shutdown = () => {
     clearInterval(mailWorkerTimer);
+    clearInterval(repeatedMailTimer);
     server.close(() => pool.end().then(() => process.exit(0)));
   };
   process.on("SIGTERM", shutdown);

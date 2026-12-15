@@ -32,6 +32,7 @@ test("rejects unknown defect codes, invalid quantities and out-of-image annotati
   assert.equal(validateClaim({ ...validClaim, code_defaut: "DC99" }), false);
   assert.equal(validateClaim({ ...validClaim, code_defaut: undefined, categorie: "Défaut Dimension" }), false);
   assert.equal(validateClaim({ ...validClaim, quantite_initiale: 0 }), false);
+  assert.equal(validateClaim({ ...validClaim, quantite_initiale: 1 }), true);
   assert.equal(validateClaim({ ...validClaim, annotations_json: [[101, 50]] }), false);
 });
 

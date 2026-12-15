@@ -926,7 +926,8 @@ body:has(.login-shell){background:#041f19}
 .reclamation-list th[data-label="Ligne / Coiffe"],.reclamation-list th[data-label="Défaut"]{width:13%}
 .reclamation-list th[data-label="Qté"]{width:5%}
 .reclamation-list th[data-label="Criticité"]{width:8%}
-.reclamation-list th[data-label="Récidive"]{width:9%}
+.reclamation-list th[data-label="Répétition"]{width:9%}
+.reclamation-list th[data-label="Relevés"]{width:6%}
 .reclamation-list th[data-label="Statut"]{width:14%}
 .reclamation-list th[data-label="Export"]{width:7%}
 .reclamation-list .b,.reclamation-list .claim-list-time{white-space:normal;max-width:100%}
@@ -937,15 +938,17 @@ body:has(.login-shell){background:#041f19}
  .reclamation-list th[data-label="Réf."],.reclamation-list th[data-label="Projet"]{width:12%}
  .reclamation-list th[data-label="Défaut"]{width:23%}
  .reclamation-list th[data-label="Qté"]{width:6%}
- .reclamation-list th[data-label="Criticité"],.reclamation-list th[data-label="Récidive"]{width:11%}
+ .reclamation-list th[data-label="Criticité"],.reclamation-list th[data-label="Répétition"]{width:11%}
+ .reclamation-list th[data-label="Relevés"]{width:7%}
  .reclamation-list th[data-label="Statut"]{width:16%}
  .reclamation-list th[data-label="Export"]{width:9%}
 }
 @container (max-width:670px){
- .reclamation-list :is([data-label="Défaut"],[data-label="Qté"],[data-label="Criticité"],[data-label="Récidive"],[data-label="Export"]){display:none}
- .reclamation-list th[data-label="Réf."]{width:28%}
- .reclamation-list th[data-label="Projet"]{width:30%}
- .reclamation-list th[data-label="Statut"]{width:42%}
+ .reclamation-list :is([data-label="Défaut"],[data-label="Qté"],[data-label="Criticité"],[data-label="Répétition"],[data-label="Export"]){display:none}
+ .reclamation-list th[data-label="Réf."]{width:25%}
+ .reclamation-list th[data-label="Projet"]{width:25%}
+ .reclamation-list th[data-label="Relevés"]{width:12%}
+ .reclamation-list th[data-label="Statut"]{width:38%}
  .reclamation-list :is(.claim-list-assignee,.claim-list-time){display:none}
  .reclamation-list .claim-project-name,.reclamation-list .claim-status{
   display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;

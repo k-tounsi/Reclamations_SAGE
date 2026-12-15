@@ -223,4 +223,4 @@ for(const event of ["pointerdown","keydown"]){
  },{passive:true});
 }
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkClaimNotifications()});
-setInterval(checkClaimNotifications,5000);
+setInterval(checkClaimNotifications,2000);

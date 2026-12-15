@@ -19,8 +19,26 @@ const defectByCode=code=>S.defectCatalog.defects.find(defect=>defect.code===code
 const defectDisplay=claim=>claim.code_defaut?`${claim.code_defaut} — ${claim.categorie}`:claim.categorie;
 const badge=n=>n>=3?`<span class="b b3">${n}e occurrence</span>`:n==2?`<span class="b b2">2e occurrence</span>`:`<span class="b b1">1ère occurrence</span>`;
 const claimOccurrence=claim=>badge(claim.occurrence_total??1);
+const claimRepetition=claim=>`<span class="b b${Math.min(claim.claim_repetition_number??1,3)}" title="Rang parmi les réclamations du même projet et du même code défaut">${claim.claim_repetition_number??1}${(claim.claim_repetition_number??1)===1?"ère":"e"} réclamation</span>`;
 async function api(url,options={}){const headers={...(options.body?{"Content-Type":"application/json"}:{}),...options.headers};const response=await fetch(url,{credentials:"same-origin",...options,headers});if(response.status==204)return null;const body=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(body.error||"La requête a échoué.");error.status=response.status;error.retryAfter=body.retryAfter;error.code=body.code;throw error}return body}
 async function refresh(){S=await api("/api/state");PROJ=S.projects;LIG=S.lineCovers}
+let stateSyncPending=false;
+async function syncState(){
+ if(stateSyncPending||!me||me.mustChangePassword||!canViewClaims()||document.visibilityState!=="visible")return;
+ if(!["dash","list","audit"].includes(tab)||document.activeElement?.matches("input,select,textarea,[contenteditable]"))return;
+ stateSyncPending=true;
+ try{
+  const updated=await api("/api/state");
+  if(JSON.stringify(updated)!==JSON.stringify(S)){
+   S=updated;PROJ=S.projects;LIG=S.lineCovers;
+   const scroll=window.scrollY;
+   render();window.scrollTo(0,scroll);
+  }
+ }catch(error){if(error.status===401){me=null;clearClaims();render()}}
+ finally{stateSyncPending=false}
+}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void syncState()});
+setInterval(syncState,2000);
 function clearClaims(){S={...S,recs:[],occ:[],act:[],aud:[]};sel=null}
 function notice(message,error=false){
  Swal.fire({toast:true,position:"top-end",icon:error?"error":"success",titleText:message,showConfirmButton:false,timer:6500,timerProgressBar:true});
@@ -394,7 +412,7 @@ function claimListTimestamp(label,value){
 }
 function claimRows(rows){
  const showExport=canExportClaims()||rows.some(canExportClaim);
- return rows.length?`<table class="reclamation-list"><thead><tr class="table-head"><th scope="col" data-label="Réf.">Réf.</th><th scope="col" data-label="Projet">Projet</th><th scope="col" data-label="Émetteur">Émetteur</th><th scope="col" data-label="Ligne / Coiffe">Ligne / Coiffe</th><th scope="col" data-label="Défaut">Défaut</th><th scope="col" data-label="Qté">Qté</th><th scope="col" data-label="Criticité">Criticité</th><th scope="col" data-label="Récidive">Récidive</th><th scope="col" data-label="Statut">Statut</th>${showExport?'<th scope="col" data-label="Export">Export</th>':""}</tr></thead><tbody>${rows.map(r=>`<tr class="claim-list-row" onclick="openClaim('${r.id}')"><td data-label="Réf."><a class="claim-reference" href="#page-title" onclick="event.preventDefault()" aria-label="Consulter ${ref(r)}">${ref(r)}</a></td><td data-label="Projet"><span class="claim-project-name" title="${esc(r.projet)}">${esc(r.projet)}</span></td><td data-label="Émetteur">${esc(claimEmitter(r))}${r.date_emission?claimListTimestamp("Émis le",r.date_emission):""}</td><td data-label="Ligne / Coiffe">${esc(lineCover(r))}</td><td data-label="Défaut">${esc(defectDisplay(r))}</td><td data-label="Qté">${qty(r)}</td><td data-label="Criticité">${criticalityBadge(r.criticite)}</td><td data-label="Récidive">${claimOccurrence(r)}</td><td data-label="Statut">${statusBadge(claimStatusLabel(r))}${r.assignee_name?`<span class="claim-list-assignee">${esc(r.assignee_name)}</span>${claimListTimestamp("Reçu le",r.received_at)}`:""}</td>${showExport?`<td data-label="Export">${canExportClaim(r)?`<button type="button" class="icon-button-label claim-export-row" aria-label="Exporter ${ref(r)} en PDF" onclick="event.stopPropagation();exportClaimsPdf('${r.id}')">${loginIcon("download")} PDF</button>`:""}</td>`:""}</tr>`).join("")}</tbody></table>`:emptyState("list",S.recs.length?"Aucune réclamation ne correspond aux filtres.":"Aucune réclamation enregistrée.");
+ return rows.length?`<table class="reclamation-list"><thead><tr class="table-head"><th scope="col" data-label="Réf.">Réf.</th><th scope="col" data-label="Projet">Projet</th><th scope="col" data-label="Émetteur">Émetteur</th><th scope="col" data-label="Ligne / Coiffe">Ligne / Coiffe</th><th scope="col" data-label="Défaut">Défaut</th><th scope="col" data-label="Qté">Qté</th><th scope="col" data-label="Criticité">Criticité</th><th scope="col" data-label="Répétition">Répétition</th><th scope="col" data-label="Relevés">Relevés</th><th scope="col" data-label="Statut">Statut</th>${showExport?'<th scope="col" data-label="Export">Export</th>':""}</tr></thead><tbody>${rows.map(r=>`<tr class="claim-list-row" onclick="openClaim('${r.id}')"><td data-label="Réf."><a class="claim-reference" href="#page-title" onclick="event.preventDefault()" aria-label="Consulter ${ref(r)}">${ref(r)}</a></td><td data-label="Projet"><span class="claim-project-name" title="${esc(r.projet)}">${esc(r.projet)}</span></td><td data-label="Émetteur">${esc(claimEmitter(r))}${r.date_emission?claimListTimestamp("Émis le",r.date_emission):""}</td><td data-label="Ligne / Coiffe">${esc(lineCover(r))}</td><td data-label="Défaut">${esc(defectDisplay(r))}</td><td data-label="Qté">${qty(r)}</td><td data-label="Criticité">${criticalityBadge(r.criticite)}</td><td data-label="Répétition">${claimRepetition(r)}</td><td data-label="Relevés">${r.occurrence_total??1}</td><td data-label="Statut">${statusBadge(claimStatusLabel(r))}${r.assignee_name?`<span class="claim-list-assignee">${esc(r.assignee_name)}</span>${claimListTimestamp("Reçu le",r.received_at)}`:""}</td>${showExport?`<td data-label="Export">${canExportClaim(r)?`<button type="button" class="icon-button-label claim-export-row" aria-label="Exporter ${ref(r)} en PDF" onclick="event.stopPropagation();exportClaimsPdf('${r.id}')">${loginIcon("download")} PDF</button>`:""}</td>`:""}</tr>`).join("")}</tbody></table>`:emptyState("list",S.recs.length?"Aucune réclamation ne correspond aux filtres.":"Aucune réclamation enregistrée.");
 }
 function pdfTable(columns,rows){
  if(!rows.length)return "<p>—</p>";
@@ -423,7 +441,8 @@ function exportClaimDossier(claim,subheading,filterSummary){
   ["Équipe",claim.equipe],["Émetteur",claimEmitter(claim)],
   ["Heure de détection",claim.heure_detection],["Famille du défaut",claim.type_defaut],["Défaut",defectDisplay(claim)],
   ["Quantité initiale",claim.quantite_initiale],["Total des pièces non conformes",qty(claim)],
-  ["Nombre d’occurrences",claim.occurrence_total??1]
+  ["Nombre de relevés",claim.occurrence_total??1],
+  ["Rang projet / code défaut",claim.claim_repetition_number??1]
  ];
  const occurrences=S.occ.filter(row=>row.rid==claim.id).map(row=>[row.number,fmt(row.t),row.src,row.q]);
  const actions=S.act.filter(row=>row.rid==claim.id).map(row=>[row.type,row.desc,row.resp,fmt(row.t),row.statut]);
@@ -584,7 +603,7 @@ function form(){
  <div class="claim-defect-fields">
  <label>Défaut codifié<select required id="f_code"><option value="">Sélectionner un défaut</option>${groups.map(group=>`<optgroup label="${esc(group)}">${defects.filter(defect=>defect.group===group).map(defect=>`<option value="${esc(defect.code)}">${esc(defect.code)} — ${esc(defect.label)}</option>`).join("")}</optgroup>`).join("")}</select></label>
  <label>Criticité<select id="f_criticite" required><option value="faible">Faible</option><option value="normale" selected>Normale</option><option value="critique">Critique</option></select></label>
- <label><strong>Pièces non conformes — minimum 5</strong><input required id="f_qte" type="number" step="1" aria-describedby="quantity-hint" oninput="alertClaimQuantity(this)"></label>
+ <label><strong>Pièces non conformes — minimum 1</strong><input required id="f_qte" type="number" min="1" step="1" aria-describedby="quantity-hint" oninput="alertClaimQuantity(this)"></label>
  </div><p id="quantity-hint" class="defect-reaction quantity-hint" role="status"></p>
  </section>
  <fieldset id="claim-extra-fields">
@@ -600,9 +619,9 @@ function form(){
  <label>Commentaires<textarea id="f_com" rows="3" placeholder="Numéro de matelas, lot ou impact au montage"></textarea></label></section>
  <div class="card form-actions"><button class="p icon-button-label" type="submit">${loginIcon("declare")} Émettre la réclamation</button></div></fieldset></form>`;
 }
-const minimumClaimQuantityMessage="Saisissez au moins 5 pièces non conformes pour émettre la réclamation.";
+const minimumClaimQuantityMessage="Saisissez au moins 1 pièce non conforme pour émettre la réclamation.";
 function alertClaimQuantity(input){
- const insufficient=input.value!==""&&input.valueAsNumber<5;
+ const insufficient=input.value!==""&&input.valueAsNumber<1;
  if(insufficient)input.setAttribute("aria-invalid","true");
  else input.removeAttribute("aria-invalid");
  $("#quantity-hint").textContent=insufficient?minimumClaimQuantityMessage:"";
@@ -704,7 +723,7 @@ async function submitNew(event){event.preventDefault();const button=event.submit
  if($("#photo-input").disabled)return notice("Patientez pendant le chargement de la photo.",true);
  const g=i=>$("#f_"+i).value.trim();
  const f={projet:g("projet"),version:g("version"),ligne:g("ligne"),equipe:g("equipe"),heure_detection:g("heure"),code_defaut:g("code"),criticite:g("criticite"),quantite_initiale:+g("qte")};
- if(f.quantite_initiale<5){
+ if(f.quantite_initiale<1){
   const input=$("#f_qte");
   alertClaimQuantity(input);
   input.focus();
@@ -883,8 +902,8 @@ function detail(r){
  const underReview=Boolean(r.treatment_submitted_at);
  const canSubmit=isClaimOwner(r)&&r.statut==="Prise en charge"&&!underReview&&A.length>0&&A.every(action=>action.statut==="Implémentée");
  return `<div class="claim-detail-actions"><button class="icon-button-label" onclick="sel=null;render();$('#page-title').focus()">${loginIcon("back")} Toutes les réclamations</button>
- ${canExportClaim(r)?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(claimStatusLabel(r))} <span id="claim-detail-criticality">${criticalityBadge(r.criticite)}</span> ${claimOccurrence(r)}</div></header>
- <dl class="g claim-facts">${[["Ligne / Coiffe",lineCover(r)],["Version",r.version],["Équipe",r.equipe],["Émetteur",claimEmitter(r)],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
+ ${canExportClaim(r)?`<button class="p icon-button-label" onclick="exportClaimsPdf('${r.id}')">${loginIcon("download")} Exporter ce dossier en PDF</button>`:""}</div><div class="card claim-summary"><header class="section-heading">${sectionTitle("box",esc(r.projet))}<div class="claim-badges">${statusBadge(claimStatusLabel(r))} <span id="claim-detail-criticality">${criticalityBadge(r.criticite)}</span> ${claimRepetition(r)} ${claimOccurrence(r)}</div></header>
+ <dl class="g claim-facts">${[["Ligne / Coiffe",lineCover(r)],["Version",r.version],["Équipe",r.equipe],["Émetteur",claimEmitter(r)],["Détecté par",`${r.detecte_par} à ${r.heure_detection}`],["Défaut",`${r.type_defaut} · ${defectDisplay(r)}`],["Date d’émission",fmt(r.date_emission)],["Total de pièces non conformes",qty(r)],["Nombre de relevés",r.occurrence_total??1],["Rang projet / code défaut",r.claim_repetition_number??1]].map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${r.commentaires?`<p>${esc(r.commentaires)}</p>`:""}${claimPhoto(r)}
  ${r.assignee_name?`<p>Responsable de la prise en charge <strong>${esc(r.assignee_name)}</strong></p>`:""}
  ${isAdmin()&&r.statut!=="Clôturée"?`<p><button type="button" onclick="closeNonconformingDefect('${r.id}',this)">Clôturer pour défaut non conforme</button></p>`:""}
  ${r.pending_assignee_name?`<p class="defect-reaction">En attente de réponse de <strong>${esc(r.pending_assignee_name)}</strong>. Affectation proposée par ${esc(r.pending_assigner_name)} (${esc(r.pending_assigner_matricule)}).</p>`:""}

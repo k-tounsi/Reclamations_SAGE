@@ -139,6 +139,17 @@ CREATE INDEX IF NOT EXISTS idx_reclamations_responsable ON reclamations (pris_en
 
 CREATE INDEX IF NOT EXISTS idx_reclamations_recurrence
     ON reclamations (projet, type_coiffe, categorie, id);
+CREATE INDEX IF NOT EXISTS idx_reclamations_project_defect
+    ON reclamations (projet, code_defaut, id);
+CREATE TABLE IF NOT EXISTS repeated_claim_email_queue (
+    id BIGSERIAL PRIMARY KEY,
+    claim_id BIGINT NOT NULL UNIQUE REFERENCES reclamations(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    sent_at TIMESTAMPTZ,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
 CREATE INDEX IF NOT EXISTS idx_occurrences_reclamation_time
     ON occurrences_log (reclamation_id, date_heure);
 CREATE INDEX IF NOT EXISTS idx_actions_reclamation
